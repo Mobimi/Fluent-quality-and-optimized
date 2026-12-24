@@ -1,7 +1,6 @@
 local Root = script.Parent.Parent
 local Assets = require(script.Parent.Assets)
 local Creator = require(Root.Creator)
-local Flipper = require(Root.Packages.Flipper)
 
 local New = Creator.New
 local AddSignal = Creator.AddSignal
@@ -57,7 +56,9 @@ return function(Config)
 		AddSignal(Button.Frame.MouseButton1Up, function()
 			SetTransparency(0.94)
 		end)
-		AddSignal(Button.Frame.MouseButton1Click, Button.Callback)
+		AddSignal(Button.Frame.MouseButton1Click, function()
+			Button.Callback()
+		end)
 
 		Button.SetCallback = function(Func)
 			Button.Callback = Func
@@ -84,11 +85,7 @@ return function(Config)
 			New("TextLabel", {
 				RichText = true,
 				Text = Config.Title,
-				FontFace = Font.new(
-					"rbxasset://fonts/families/GothamSSm.json",
-					Enum.FontWeight.Regular,
-					Enum.FontStyle.Normal
-				),
+				FontFace = Creator.Fonts.Regular,
 				TextSize = 12,
 				TextXAlignment = "Left",
 				TextYAlignment = "Center",
@@ -101,13 +98,9 @@ return function(Config)
 			}),
 			New("TextLabel", {
 				RichText = true,
-				Text = Config.SubTitle,
+				Text = Config.SubTitle or "",
 				TextTransparency = 0.4,
-				FontFace = Font.new(
-					"rbxasset://fonts/families/GothamSSm.json",
-					Enum.FontWeight.Regular,
-					Enum.FontStyle.Normal
-				),
+				FontFace = Creator.Fonts.Regular,
 				TextSize = 12,
 				TextXAlignment = "Left",
 				TextYAlignment = "Center",

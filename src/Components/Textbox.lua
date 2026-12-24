@@ -1,6 +1,5 @@
 local TextService = game:GetService("TextService")
 local Root = script.Parent.Parent
-local Flipper = require(Root.Packages.Flipper)
 local Creator = require(Root.Creator)
 local New = Creator.New
 
@@ -9,7 +8,7 @@ return function(Parent, Acrylic)
 	local Textbox = {}
 
 	Textbox.Input = New("TextBox", {
-		FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json"),
+		FontFace = Creator.Fonts.Regular,
 		TextColor3 = Color3.fromRGB(200, 200, 200),
 		TextSize = 14,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -93,7 +92,7 @@ return function(Parent, Acrylic)
 		end
 	end
 
-	task.spawn(Update)
+	Update()
 
 	Creator.AddSignal(Textbox.Input:GetPropertyChangedSignal("Text"), Update)
 	Creator.AddSignal(Textbox.Input:GetPropertyChangedSignal("CursorPosition"), Update)

@@ -40,9 +40,12 @@ function GroupMotor.new(initialValues, useImplicitConnections)
 
 	self._complete = true
 	self._motors = {}
+	self._values = {}
 
 	for key, value in pairs(initialValues) do
-		self._motors[key] = toMotor(value)
+		local motor = toMotor(value)
+		self._motors[key] = motor
+		self._values[key] = motor:getValue()
 	end
 
 	return self
@@ -54,16 +57,17 @@ function GroupMotor:step(deltaTime)
 	end
 
 	local allMotorsComplete = true
+	local values = self._values
 
-	for _, motor in pairs(self._motors) do
+	for key, motor in pairs(self._motors) do
 		local complete = motor:step(deltaTime)
+		values[key] = motor:getValue()
 		if not complete then
-			-- If any of the sub-motors are incomplete, the group motor will not be complete either
 			allMotorsComplete = false
 		end
 	end
 
-	self._onStep:fire(self:getValue())
+	self._onStep:fire(values)
 
 	if allMotorsComplete then
 		if self._useImplicitConnections then

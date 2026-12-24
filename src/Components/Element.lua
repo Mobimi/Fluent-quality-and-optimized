@@ -1,15 +1,12 @@
 local Root = script.Parent.Parent
-local Flipper = require(Root.Packages.Flipper)
 local Creator = require(Root.Creator)
 local New = Creator.New
-
-local Spring = Flipper.Spring.new
 
 return function(Title, Desc, Parent, Hover)
 	local Element = {}
 
 	Element.TitleLabel = New("TextLabel", {
-		FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Medium, Enum.FontStyle.Normal),
+		FontFace = Creator.Fonts.Medium,
 		Text = Title,
 		TextColor3 = Color3.fromRGB(240, 240, 240),
 		TextSize = 13,
@@ -23,7 +20,7 @@ return function(Title, Desc, Parent, Hover)
 	})
 
 	Element.DescLabel = New("TextLabel", {
-		FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json"),
+		FontFace = Creator.Fonts.Regular,
 		Text = Desc,
 		TextColor3 = Color3.fromRGB(200, 200, 200),
 		TextSize = 12,
@@ -103,14 +100,15 @@ return function(Title, Desc, Parent, Hover)
 	end
 
 	function Element:Destroy()
+		Creator.CleanUp(Element.Frame)
 		Element.Frame:Destroy()
+		Creator.SweepSignals()
 	end
 
 	Element:SetTitle(Title)
 	Element:SetDesc(Desc)
 
 	if Hover then
-		local Themes = Root.Themes
 		local Motor, SetTransparency = Creator.SpringMotor(
 			Creator.GetThemeProperty("ElementTransparency"),
 			Element.Frame,

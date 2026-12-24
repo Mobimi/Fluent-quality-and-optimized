@@ -4,7 +4,6 @@ local Creator = require(Root.Creator)
 local Acrylic = require(Root.Acrylic)
 
 local Spring = Flipper.Spring.new
-local Instant = Flipper.Instant.new
 local New = Creator.New
 
 local Notification = {}
@@ -44,7 +43,7 @@ function Notification:New(Config)
 		RichText = true,
 		TextColor3 = Color3.fromRGB(255, 255, 255),
 		TextTransparency = 0,
-		FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json"),
+		FontFace = Creator.Fonts.Regular,
 		TextSize = 13,
 		TextXAlignment = "Left",
 		TextYAlignment = "Center",
@@ -57,7 +56,7 @@ function Notification:New(Config)
 	})
 
 	NewNotification.ContentLabel = New("TextLabel", {
-		FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json"),
+		FontFace = Creator.Fonts.Regular,
 		Text = Config.Content,
 		TextColor3 = Color3.fromRGB(240, 240, 240),
 		TextSize = 14,
@@ -73,7 +72,7 @@ function Notification:New(Config)
 	})
 
 	NewNotification.SubContentLabel = New("TextLabel", {
-		FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json"),
+		FontFace = Creator.Fonts.Regular,
 		Text = Config.SubContent,
 		TextColor3 = Color3.fromRGB(240, 240, 240),
 		TextSize = 14,
@@ -182,10 +181,13 @@ function Notification:New(Config)
 					Offset = Spring(60, { frequency = 5 }),
 				})
 				task.wait(0.4)
-				if require(Root).UseAcrylic then
+				RootMotor:destroy()
+				if require(Root).UseAcrylic and NewNotification.AcrylicPaint.Model then
 					NewNotification.AcrylicPaint.Model:Destroy()
 				end
+				Creator.CleanUp(NewNotification.Holder)
 				NewNotification.Holder:Destroy()
+				Creator.SweepSignals()
 			end)
 		end
 	end

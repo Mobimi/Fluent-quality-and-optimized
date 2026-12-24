@@ -5,6 +5,8 @@ local Creator = require(Root.Creator)
 local New = Creator.New
 local Components = Root.Components
 
+local ToggleTweenInfo = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
 local Element = {}
 Element.__index = Element
 Element.__type = "Toggle"
@@ -71,16 +73,8 @@ function Element:New(Idx, Config)
 
 		Creator.OverrideTag(ToggleBorder, { Color = Toggle.Value and "Accent" or "ToggleSlider" })
 		Creator.OverrideTag(ToggleCircle, { ImageColor3 = Toggle.Value and "ToggleToggled" or "ToggleSlider" })
-		TweenService:Create(
-			ToggleCircle,
-			TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-			{ Position = UDim2.new(0, Toggle.Value and 19 or 2, 0.5, 0) }
-		):Play()
-		TweenService:Create(
-			ToggleSlider,
-			TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-			{ BackgroundTransparency = Toggle.Value and 0 or 1 }
-		):Play()
+		TweenService:Create(ToggleCircle, ToggleTweenInfo, { Position = UDim2.new(0, Toggle.Value and 19 or 2, 0.5, 0) }):Play()
+		TweenService:Create(ToggleSlider, ToggleTweenInfo, { BackgroundTransparency = Toggle.Value and 0 or 1 }):Play()
 		ToggleCircle.ImageTransparency = Toggle.Value and 0 or 0.5
 
 		Library:SafeCallback(Toggle.Callback, Toggle.Value)

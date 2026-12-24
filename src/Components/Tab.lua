@@ -4,7 +4,6 @@ local Creator = require(Root.Creator)
 
 local New = Creator.New
 local Spring = Flipper.Spring.new
-local Instant = Flipper.Instant.new
 local Components = Root.Components
 
 local TabModule = {
@@ -15,12 +14,17 @@ local TabModule = {
 	TabCount = 0,
 }
 
+local SwitchGeneration = 0
+
 function TabModule:Init(Window)
 	TabModule.Window = Window
 	return TabModule
 end
 
 function TabModule:GetCurrentTabPos()
+	if TabModule.SelectedTab == 0 or not TabModule.Tabs[TabModule.SelectedTab] then
+		return 0
+	end
 	local TabHolderPos = TabModule.Window.TabHolder.AbsolutePosition.Y
 	local TabPos = TabModule.Tabs[TabModule.SelectedTab].Frame.AbsolutePosition.Y
 
@@ -41,11 +45,12 @@ function TabModule:New(Title, Icon, Parent)
 		Type = "Tab",
 	}
 
-	if Library:GetIcon(Icon) then
-		Icon = Library:GetIcon(Icon)
+	local ResolvedIcon = Library:GetIcon(Icon)
+	if ResolvedIcon then
+		Icon = ResolvedIcon
 	end
 
-	if Icon == "" or nil then
+	if Icon == "" or Icon == nil then
 		Icon = nil
 	end
 
@@ -67,11 +72,7 @@ function TabModule:New(Title, Icon, Parent)
 			RichText = true,
 			TextColor3 = Color3.fromRGB(255, 255, 255),
 			TextTransparency = 0,
-			FontFace = Font.new(
-				"rbxasset://fonts/families/GothamSSm.json",
-				Enum.FontWeight.Regular,
-				Enum.FontStyle.Normal
-			),
+			FontFace = Creator.Fonts.Regular,
 			TextSize = 12,
 			TextXAlignment = "Left",
 			TextYAlignment = "Center",
@@ -86,7 +87,7 @@ function TabModule:New(Title, Icon, Parent)
 			Size = UDim2.fromOffset(16, 16),
 			Position = UDim2.new(0, 8, 0.5, 0),
 			BackgroundTransparency = 1,
-			Image = Icon and Icon or nil,
+			Image = Icon and Icon or "",
 			ThemeTag = {
 				ImageColor3 = "Text",
 			},
@@ -166,6 +167,9 @@ function TabModule:New(Title, Icon, Parent)
 end
 
 function TabModule:SelectTab(Tab)
+	if not TabModule.Tabs[Tab] then
+		return
+	end
 	local Window = TabModule.Window
 
 	TabModule.SelectedTab = Tab
@@ -180,20 +184,31 @@ function TabModule:SelectTab(Tab)
 	Window.TabDisplay.Text = TabModule.Tabs[Tab].Name
 	Window.SelectorPosMotor:setGoal(Spring(TabModule:GetCurrentTabPos(), { frequency = 6 }))
 
+	SwitchGeneration = SwitchGeneration + 1
+	local MyGen = SwitchGeneration
+
 	task.spawn(function()
+		Window.ContainerAnim.Visible = true
 		Window.ContainerHolder.Parent = Window.ContainerAnim
-		
+
 		Window.ContainerPosMotor:setGoal(Spring(15, { frequency = 10 }))
 		Window.ContainerBackMotor:setGoal(Spring(1, { frequency = 10 }))
 		task.wait(0.12)
+		if MyGen ~= SwitchGeneration then
+			return
+		end
 		for _, Container in next, TabModule.Containers do
 			Container.Visible = false
 		end
 		TabModule.Containers[Tab].Visible = true
 		Window.ContainerPosMotor:setGoal(Spring(0, { frequency = 5 }))
 		Window.ContainerBackMotor:setGoal(Spring(0, { frequency = 8 }))
-		task.wait(0.12)
+		task.wait(0.15)
+		if MyGen ~= SwitchGeneration then
+			return
+		end
 		Window.ContainerHolder.Parent = Window.ContainerCanvas
+		Window.ContainerAnim.Visible = false
 	end)
 end
 

@@ -1,13 +1,6 @@
-local UserInputService = game:GetService("UserInputService")
-local Mouse = game:GetService("Players").LocalPlayer:GetMouse()
-local Camera = game:GetService("Workspace").CurrentCamera
-
 local Root = script.Parent.Parent
-local Flipper = require(Root.Packages.Flipper)
 local Creator = require(Root.Creator)
 
-local Spring = Flipper.Spring.new
-local Instant = Flipper.Instant.new
 local New = Creator.New
 
 local Dialog = {
@@ -20,8 +13,10 @@ function Dialog:Init(Window)
 end
 
 function Dialog:Create()
+	local Library = require(Root)
 	local NewDialog = {
 		Buttons = 0,
+		Closed = false,
 	}
 
 	NewDialog.TintFrame = New("TextButton", {
@@ -69,11 +64,7 @@ function Dialog:Create()
 	})
 
 	NewDialog.Title = New("TextLabel", {
-		FontFace = Font.new(
-			"rbxasset://fonts/families/GothamSSm.json",
-			Enum.FontWeight.SemiBold,
-			Enum.FontStyle.Normal
-		),
+		FontFace = Creator.Fonts.SemiBold,
 		Text = "Dialog",
 		TextColor3 = Color3.fromRGB(240, 240, 240),
 		TextSize = 22,
@@ -120,7 +111,7 @@ function Dialog:Create()
 	local RootMotor, RootTransparency = Creator.SpringMotor(1, NewDialog.Root, "GroupTransparency")
 
 	function NewDialog:Open()
-		require(Root).DialogOpen = true
+		Library.DialogOpen = true
 		NewDialog.Scale.Scale = 1.1
 		TintTransparency(0.75)
 		RootTransparency(0)
@@ -128,13 +119,26 @@ function Dialog:Create()
 	end
 
 	function NewDialog:Close()
-		require(Root).DialogOpen = false
+		if NewDialog.Closed then
+			return
+		end
+		NewDialog.Closed = true
+		Library.DialogOpen = false
 		TintTransparency(1)
 		RootTransparency(1)
 		Scale(1.1)
-		NewDialog.Root.UIStroke:Destroy()
+		local Stroke = NewDialog.Root:FindFirstChild("UIStroke")
+		if Stroke then
+			Creator.CleanUp(Stroke)
+			Stroke:Destroy()
+		end
 		task.wait(0.15)
+		TintMotor:stop()
+		ScaleMotor:stop()
+		RootMotor:stop()
+		Creator.CleanUp(NewDialog.TintFrame)
 		NewDialog.TintFrame:Destroy()
+		Creator.SweepSignals()
 	end
 
 	function NewDialog:Button(Title, Callback)
@@ -153,7 +157,7 @@ function Dialog:Create()
 		end
 
 		Creator.AddSignal(Button.Frame.MouseButton1Click, function()
-			require(Root):SafeCallback(Callback)
+			Library:SafeCallback(Callback)
 			pcall(function()
 				NewDialog:Close()
 			end)

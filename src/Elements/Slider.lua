@@ -27,6 +27,8 @@ function Element:New(Idx, Config)
 	}
 
 	local Dragging = false
+	local MoveConn = nil
+	local EndConn = nil
 
 	local SliderFrame = require(Components.Element)(Config.Title, Config.Description, self.Container, false)
 	SliderFrame.DescLabel.Size = UDim2.new(1, -170, 0, 14)
@@ -64,7 +66,7 @@ function Element:New(Idx, Config)
 	})
 
 	local SliderDisplay = New("TextLabel", {
-		FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json"),
+		FontFace = Creator.Fonts.Regular,
 		Text = "Value",
 		TextSize = 12,
 		TextWrapped = true,
@@ -100,37 +102,63 @@ function Element:New(Idx, Config)
 		SliderRail,
 	})
 
-	Creator.AddSignal(SliderDot.InputBegan, function(Input)
+	local function StopDrag()
+		Dragging = false
+		if MoveConn then
+			MoveConn:Disconnect()
+			MoveConn = nil
+		end
+		if EndConn then
+			EndConn:Disconnect()
+			EndConn = nil
+		end
+	end
+
+	local function UpdateFromX(PosX)
+		local RailWidth = SliderRail.AbsoluteSize.X
+		if RailWidth <= 0 then
+			return
+		end
+		local SizeScale = math.clamp((PosX - SliderRail.AbsolutePosition.X) / RailWidth, 0, 1)
+		Slider:SetValue(Slider.Min + ((Slider.Max - Slider.Min) * SizeScale))
+	end
+
+	local function StartDrag(Input)
 		if
 			Input.UserInputType == Enum.UserInputType.MouseButton1
 			or Input.UserInputType == Enum.UserInputType.Touch
 		then
+			StopDrag()
 			Dragging = true
-		end
-	end)
+			if Input.Position then
+				UpdateFromX(Input.Position.X)
+			end
 
-	Creator.AddSignal(SliderDot.InputEnded, function(Input)
-		if
-			Input.UserInputType == Enum.UserInputType.MouseButton1
-			or Input.UserInputType == Enum.UserInputType.Touch
-		then
-			Dragging = false
-		end
-	end)
+			MoveConn = UserInputService.InputChanged:Connect(function(MoveInput)
+				if
+					Dragging
+					and (
+						MoveInput.UserInputType == Enum.UserInputType.MouseMovement
+						or MoveInput.UserInputType == Enum.UserInputType.Touch
+					)
+				then
+					UpdateFromX(MoveInput.Position.X)
+				end
+			end)
 
-	Creator.AddSignal(UserInputService.InputChanged, function(Input)
-		if
-			Dragging
-			and (
-				Input.UserInputType == Enum.UserInputType.MouseMovement
-				or Input.UserInputType == Enum.UserInputType.Touch
-			)
-		then
-			local SizeScale =
-				math.clamp((Input.Position.X - SliderRail.AbsolutePosition.X) / SliderRail.AbsoluteSize.X, 0, 1)
-			Slider:SetValue(Slider.Min + ((Slider.Max - Slider.Min) * SizeScale))
+			EndConn = UserInputService.InputEnded:Connect(function(EndInput)
+				if
+					EndInput.UserInputType == Enum.UserInputType.MouseButton1
+					or EndInput.UserInputType == Enum.UserInputType.Touch
+				then
+					StopDrag()
+				end
+			end)
 		end
-	end)
+	end
+
+	Creator.AddSignal(SliderDot.InputBegan, StartDrag)
+	Creator.AddSignal(SliderInner.InputBegan, StartDrag)
 
 	function Slider:OnChanged(Func)
 		Slider.Changed = Func
@@ -139,8 +167,10 @@ function Element:New(Idx, Config)
 
 	function Slider:SetValue(Value)
 		self.Value = Library:Round(math.clamp(Value, Slider.Min, Slider.Max), Slider.Rounding)
-		SliderDot.Position = UDim2.new((self.Value - Slider.Min) / (Slider.Max - Slider.Min), -7, 0.5, 0)
-		SliderFill.Size = UDim2.fromScale((self.Value - Slider.Min) / (Slider.Max - Slider.Min), 1)
+		local Range = Slider.Max - Slider.Min
+		local Alpha = Range > 0 and ((self.Value - Slider.Min) / Range) or 0
+		SliderDot.Position = UDim2.new(Alpha, -7, 0.5, 0)
+		SliderFill.Size = UDim2.fromScale(Alpha, 1)
 		SliderDisplay.Text = tostring(self.Value)
 
 		Library:SafeCallback(Slider.Callback, self.Value)
@@ -148,6 +178,7 @@ function Element:New(Idx, Config)
 	end
 
 	function Slider:Destroy()
+		StopDrag()
 		SliderFrame:Destroy()
 		Library.Options[Idx] = nil
 	end

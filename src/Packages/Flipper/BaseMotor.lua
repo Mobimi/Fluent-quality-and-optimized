@@ -4,6 +4,36 @@ local Signal = require(script.Parent.Signal)
 
 local noop = function() end
 
+local ActiveMotors = {}
+local ActiveSet = {}
+local SharedConnection = nil
+local IsStepping = false
+
+local function StepAll(deltaTime)
+	IsStepping = true
+	local dt = math.min(deltaTime, 0.1)
+	local writeIdx = 1
+	local i = 1
+	while i <= #ActiveMotors do
+		local motor = ActiveMotors[i]
+		ActiveMotors[i] = nil
+		if ActiveSet[motor] then
+			motor:step(dt)
+			if ActiveSet[motor] then
+				ActiveMotors[writeIdx] = motor
+				writeIdx = writeIdx + 1
+			end
+		end
+		i = i + 1
+	end
+	IsStepping = false
+
+	if writeIdx == 1 and SharedConnection then
+		SharedConnection:Disconnect()
+		SharedConnection = nil
+	end
+end
+
 local BaseMotor = {}
 BaseMotor.__index = BaseMotor
 
@@ -28,17 +58,25 @@ function BaseMotor:onComplete(handler)
 end
 
 function BaseMotor:start()
-	if not self._connection then
-		self._connection = RunService.RenderStepped:Connect(function(deltaTime)
-			self:step(deltaTime)
-		end)
+	if not ActiveSet[self] then
+		ActiveSet[self] = true
+		self._connection = true
+		table.insert(ActiveMotors, self)
+		if not SharedConnection then
+			SharedConnection = RunService.RenderStepped:Connect(StepAll)
+		end
 	end
 end
 
 function BaseMotor:stop()
-	if self._connection then
-		self._connection:Disconnect()
+	if ActiveSet[self] then
+		ActiveSet[self] = nil
 		self._connection = nil
+		if not IsStepping and next(ActiveSet) == nil and SharedConnection then
+			SharedConnection:Disconnect()
+			SharedConnection = nil
+			table.clear(ActiveMotors)
+		end
 	end
 end
 

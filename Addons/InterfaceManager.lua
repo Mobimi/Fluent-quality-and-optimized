@@ -76,7 +76,7 @@ local InterfaceManager = {} do
 			end
 		})
 
-        InterfaceTheme:SetValue(Settings.Theme)
+        Library:SetTheme(Settings.Theme)
 	
 		if Library.UseAcrylic then
 			section:AddToggle("AcrylicToggle", {

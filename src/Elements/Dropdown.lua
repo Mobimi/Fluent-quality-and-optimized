@@ -1,7 +1,8 @@
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local TextService = game:GetService("TextService")
 local Mouse = game:GetService("Players").LocalPlayer:GetMouse()
-local Camera = game:GetService("Workspace").CurrentCamera
+local Workspace = game:GetService("Workspace")
 
 local Root = script.Parent.Parent
 local Creator = require(Root.Creator)
@@ -9,6 +10,8 @@ local Flipper = require(Root.Packages.Flipper)
 
 local New = Creator.New
 local Components = Root.Components
+
+local OpenTweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
 
 local Element = {}
 Element.__index = Element
@@ -18,14 +21,19 @@ function Element:New(Idx, Config)
 	local Library = self.Library
 
 	local Dropdown = {
-		Values = Config.Values,
-		Value = Config.Default,
+		Values = Config.Values or {},
+		Value = Config.Multi and {} or nil,
 		Multi = Config.Multi,
 		Buttons = {},
 		Opened = false,
 		Type = "Dropdown",
 		Callback = Config.Callback or function() end,
 	}
+
+	local ListDirty = true
+	local BuiltButtons = {}
+	local OutsideClickConn = nil
+	local PositionConn = nil
 
 	local DropdownFrame = require(Components.Element)(Config.Title, Config.Description, self.Container, false)
 	DropdownFrame.DescLabel.Size = UDim2.new(1, -170, 0, 14)
@@ -34,7 +42,7 @@ function Element:New(Idx, Config)
 	Dropdown.SetDesc = DropdownFrame.SetDesc
 
 	local DropdownDisplay = New("TextLabel", {
-		FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Regular, Enum.FontStyle.Normal),
+		FontFace = Creator.Fonts.Regular,
 		Text = "Value",
 		TextColor3 = Color3.fromRGB(240, 240, 240),
 		TextSize = 13,
@@ -147,18 +155,20 @@ function Element:New(Idx, Config)
 	table.insert(Library.OpenFrames, DropdownHolderCanvas)
 
 	local function RecalculateListPosition()
+		local Camera = Workspace.CurrentCamera
+		local ViewportY = Camera and Camera.ViewportSize.Y or 1080
 		local Add = 0
-		if Camera.ViewportSize.Y - DropdownInner.AbsolutePosition.Y < DropdownHolderCanvas.AbsoluteSize.Y - 5 then
+		if ViewportY - DropdownInner.AbsolutePosition.Y < DropdownHolderCanvas.AbsoluteSize.Y - 5 then
 			Add = DropdownHolderCanvas.AbsoluteSize.Y
 				- 5
-				- (Camera.ViewportSize.Y - DropdownInner.AbsolutePosition.Y)
+				- (ViewportY - DropdownInner.AbsolutePosition.Y)
 				+ 40
 		end
 		DropdownHolderCanvas.Position =
 			UDim2.fromOffset(DropdownInner.AbsolutePosition.X - 1, DropdownInner.AbsolutePosition.Y - 5 - Add)
 	end
 
-	local ListSizeX = 0
+	local ListSizeX = 170
 	local function RecalculateListSize()
 		if #Dropdown.Values > 10 then
 			DropdownHolderCanvas.Size = UDim2.fromOffset(ListSizeX, 392)
@@ -171,46 +181,73 @@ function Element:New(Idx, Config)
 		DropdownScrollFrame.CanvasSize = UDim2.fromOffset(0, DropdownListLayout.AbsoluteContentSize.Y)
 	end
 
-	RecalculateListPosition()
-	RecalculateListSize()
+	local function ClearBuiltChildren()
+		for _, Child in next, DropdownScrollFrame:GetChildren() do
+			if not Child:IsA("UIListLayout") then
+				Creator.CleanUp(Child)
+				Child:Destroy()
+			end
+		end
+		table.clear(BuiltButtons)
+		table.clear(Dropdown.Buttons)
+		Creator.SweepSignals()
+	end
 
-	Creator.AddSignal(DropdownInner:GetPropertyChangedSignal("AbsolutePosition"), RecalculateListPosition)
+	local function DisconnectOpenSignals()
+		if OutsideClickConn then
+			OutsideClickConn:Disconnect()
+			OutsideClickConn = nil
+		end
+		if PositionConn then
+			PositionConn:Disconnect()
+			PositionConn = nil
+		end
+	end
 
 	Creator.AddSignal(DropdownInner.MouseButton1Click, function()
 		Dropdown:Open()
 	end)
 
-	Creator.AddSignal(UserInputService.InputBegan, function(Input)
-		if
-			Input.UserInputType == Enum.UserInputType.MouseButton1
-			or Input.UserInputType == Enum.UserInputType.Touch
-		then
-			local AbsPos, AbsSize = DropdownHolderFrame.AbsolutePosition, DropdownHolderFrame.AbsoluteSize
-			if
-				Mouse.X < AbsPos.X
-				or Mouse.X > AbsPos.X + AbsSize.X
-				or Mouse.Y < (AbsPos.Y - 20 - 1)
-				or Mouse.Y > AbsPos.Y + AbsSize.Y
-			then
-				Dropdown:Close()
-			end
-		end
-	end)
-
 	local ScrollFrame = self.ScrollFrame
 	function Dropdown:Open()
+		if Dropdown.Opened then
+			return
+		end
+		if ListDirty then
+			Dropdown:BuildDropdownList()
+		end
 		Dropdown.Opened = true
 		ScrollFrame.ScrollingEnabled = false
+		RecalculateListPosition()
 		DropdownHolderCanvas.Visible = true
-		TweenService:Create(
-			DropdownHolderFrame,
-			TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-			{ Size = UDim2.fromScale(1, 1) }
-		):Play()
+		TweenService:Create(DropdownHolderFrame, OpenTweenInfo, { Size = UDim2.fromScale(1, 1) }):Play()
+
+		DisconnectOpenSignals()
+		PositionConn = DropdownInner:GetPropertyChangedSignal("AbsolutePosition"):Connect(RecalculateListPosition)
+		OutsideClickConn = UserInputService.InputBegan:Connect(function(Input)
+			if
+				Input.UserInputType == Enum.UserInputType.MouseButton1
+				or Input.UserInputType == Enum.UserInputType.Touch
+			then
+				local AbsPos, AbsSize = DropdownHolderFrame.AbsolutePosition, DropdownHolderFrame.AbsoluteSize
+				if
+					Mouse.X < AbsPos.X
+					or Mouse.X > AbsPos.X + AbsSize.X
+					or Mouse.Y < (AbsPos.Y - 20 - 1)
+					or Mouse.Y > AbsPos.Y + AbsSize.Y
+				then
+					Dropdown:Close()
+				end
+			end
+		end)
 	end
 
 	function Dropdown:Close()
+		if not Dropdown.Opened then
+			return
+		end
 		Dropdown.Opened = false
+		DisconnectOpenSignals()
 		ScrollFrame.ScrollingEnabled = true
 		DropdownHolderFrame.Size = UDim2.fromScale(1, 0.6)
 		DropdownHolderCanvas.Visible = false
@@ -221,14 +258,15 @@ function Element:New(Idx, Config)
 		local Str = ""
 
 		if Config.Multi then
-			for Idx, Value in next, Values do
+			local Parts = {}
+			for _, Value in next, Values do
 				if Dropdown.Value[Value] then
-					Str = Str .. Value .. ", "
+					table.insert(Parts, tostring(Value))
 				end
 			end
-			Str = Str:sub(1, #Str - 2)
+			Str = table.concat(Parts, ", ")
 		else
-			Str = Dropdown.Value or ""
+			Str = Dropdown.Value ~= nil and tostring(Dropdown.Value) or ""
 		end
 
 		DropdownDisplay.Text = (Str == "" and "--" or Str)
@@ -238,7 +276,7 @@ function Element:New(Idx, Config)
 		if Config.Multi then
 			local T = {}
 
-			for Value, Bool in next, Dropdown.Value do
+			for Value in next, Dropdown.Value do
 				table.insert(T, Value)
 			end
 
@@ -250,24 +288,24 @@ function Element:New(Idx, Config)
 
 	function Dropdown:BuildDropdownList()
 		local Values = Dropdown.Values
-		local Buttons = {}
+		ClearBuiltChildren()
 
-		for _, Element in next, DropdownScrollFrame:GetChildren() do
-			if not Element:IsA("UIListLayout") then
-				Element:Destroy()
-			end
-		end
+		local MaxWidth = 0
 
-		local Count = 0
-
-		for Idx, Value in next, Values do
+		for _, Value in next, Values do
 			local Table = {}
 
-			Count = Count + 1
+			local Selected
+			if Config.Multi then
+				Selected = Dropdown.Value[Value] == true
+			else
+				Selected = Dropdown.Value == Value
+			end
 
 			local ButtonSelector = New("Frame", {
-				Size = UDim2.fromOffset(4, 14),
+				Size = UDim2.fromOffset(4, Selected and 14 or 6),
 				BackgroundColor3 = Color3.fromRGB(76, 194, 255),
+				BackgroundTransparency = Selected and 0 or 1,
 				Position = UDim2.fromOffset(-1, 16),
 				AnchorPoint = Vector2.new(0, 0.5),
 				ThemeTag = {
@@ -280,7 +318,7 @@ function Element:New(Idx, Config)
 			})
 
 			local ButtonLabel = New("TextLabel", {
-				FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json"),
+				FontFace = Creator.Fonts.Regular,
 				Text = Value,
 				TextColor3 = Color3.fromRGB(200, 200, 200),
 				TextSize = 13,
@@ -298,7 +336,7 @@ function Element:New(Idx, Config)
 
 			local Button = New("TextButton", {
 				Size = UDim2.new(1, -5, 0, 32),
-				BackgroundTransparency = 1,
+				BackgroundTransparency = Selected and 0.89 or 1,
 				ZIndex = 23,
 				Text = "",
 				Parent = DropdownScrollFrame,
@@ -313,51 +351,80 @@ function Element:New(Idx, Config)
 				}),
 			})
 
-			local Selected
+			-- Lazy-initialized SpringMotors: 0 Flipper motors allocated until hovered/toggled
+			local SetBackTransparency, SetSelTransparency, SelectorSizeMotor
 
-			if Config.Multi then
-				Selected = Dropdown.Value[Value]
-			else
-				Selected = Dropdown.Value == Value
+			local function EnsureBackMotor()
+				if not SetBackTransparency then
+					local _, setter = Creator.SpringMotor(Button.BackgroundTransparency, Button, "BackgroundTransparency")
+					SetBackTransparency = setter
+				end
+				return SetBackTransparency
 			end
 
-			local BackMotor, SetBackTransparency = Creator.SpringMotor(1, Button, "BackgroundTransparency")
-			local SelMotor, SetSelTransparency = Creator.SpringMotor(1, ButtonSelector, "BackgroundTransparency")
-			local SelectorSizeMotor = Flipper.SingleMotor.new(6)
-
-			SelectorSizeMotor:onStep(function(value)
-				ButtonSelector.Size = UDim2.new(0, 4, 0, value)
-			end)
+			local function EnsureSelMotors()
+				if not SetSelTransparency then
+					local _, setter = Creator.SpringMotor(
+						ButtonSelector.BackgroundTransparency,
+						ButtonSelector,
+						"BackgroundTransparency"
+					)
+					SetSelTransparency = setter
+				end
+				if not SelectorSizeMotor then
+					SelectorSizeMotor = Flipper.SingleMotor.new(ButtonSelector.Size.Y.Offset)
+					SelectorSizeMotor:onStep(function(value)
+						ButtonSelector.Size = UDim2.new(0, 4, 0, value)
+					end)
+					Creator.RegisterMotor(ButtonSelector, SelectorSizeMotor, false)
+				end
+			end
 
 			Creator.AddSignal(Button.MouseEnter, function()
-				SetBackTransparency(Selected and 0.85 or 0.89)
+				EnsureBackMotor()(Selected and 0.85 or 0.89)
 			end)
 			Creator.AddSignal(Button.MouseLeave, function()
-				SetBackTransparency(Selected and 0.89 or 1)
+				EnsureBackMotor()(Selected and 0.89 or 1)
 			end)
 			Creator.AddSignal(Button.MouseButton1Down, function()
-				SetBackTransparency(0.92)
+				EnsureBackMotor()(0.92)
 			end)
 			Creator.AddSignal(Button.MouseButton1Up, function()
-				SetBackTransparency(Selected and 0.85 or 0.89)
+				EnsureBackMotor()(Selected and 0.85 or 0.89)
 			end)
 
-			function Table:UpdateButton()
+			function Table:UpdateButton(Animate)
+				local WasSelected = Selected
 				if Config.Multi then
-					Selected = Dropdown.Value[Value]
-					if Selected then
-						SetBackTransparency(0.89)
-					end
+					Selected = Dropdown.Value[Value] == true
 				else
 					Selected = Dropdown.Value == Value
-					SetBackTransparency(Selected and 0.89 or 1)
 				end
 
-				SelectorSizeMotor:setGoal(Flipper.Spring.new(Selected and 14 or 6, { frequency = 6 }))
-				SetSelTransparency(Selected and 0 or 1)
+				if Animate then
+					EnsureBackMotor()(Selected and 0.89 or 1)
+					if WasSelected ~= Selected or SetSelTransparency then
+						EnsureSelMotors()
+						SelectorSizeMotor:setGoal(Flipper.Spring.new(Selected and 14 or 6, { frequency = 6 }))
+						SetSelTransparency(Selected and 0 or 1)
+					end
+				else
+					if SetBackTransparency then
+						SetBackTransparency(Selected and 0.89 or 1)
+					else
+						Button.BackgroundTransparency = Selected and 0.89 or 1
+					end
+					if SetSelTransparency then
+						SelectorSizeMotor:setGoal(Flipper.Spring.new(Selected and 14 or 6, { frequency = 6 }))
+						SetSelTransparency(Selected and 0 or 1)
+					else
+						ButtonSelector.Size = UDim2.fromOffset(4, Selected and 14 or 6)
+						ButtonSelector.BackgroundTransparency = Selected and 0 or 1
+					end
+				end
 			end
 
-			ButtonLabel.InputBegan:Connect(function(Input)
+			Creator.AddSignal(ButtonLabel.InputBegan, function(Input)
 				if
 					Input.UserInputType == Enum.UserInputType.MouseButton1
 					or Input.UserInputType == Enum.UserInputType.Touch
@@ -373,12 +440,12 @@ function Element:New(Idx, Config)
 							Selected = Try
 							Dropdown.Value = Selected and Value or nil
 
-							for _, OtherButton in next, Buttons do
-								OtherButton:UpdateButton()
+							for _, OtherButton in next, BuiltButtons do
+								OtherButton:UpdateButton(true)
 							end
 						end
 
-						Table:UpdateButton()
+						Table:UpdateButton(true)
 						Dropdown:Display()
 
 						Library:SafeCallback(Dropdown.Callback, Dropdown.Value)
@@ -387,22 +454,27 @@ function Element:New(Idx, Config)
 				end
 			end)
 
-			Table:UpdateButton()
-			Dropdown:Display()
+			BuiltButtons[Button] = Table
+			Dropdown.Buttons[Button] = Table
 
-			Buttons[Button] = Table
-		end
-
-		ListSizeX = 0
-		for Button, Table in next, Buttons do
-			if Button.ButtonLabel then
-				if Button.ButtonLabel.TextBounds.X > ListSizeX then
-					ListSizeX = Button.ButtonLabel.TextBounds.X
-				end
+			local BoundsX = ButtonLabel.TextBounds.X
+			if BoundsX <= 0 then
+				BoundsX = TextService:GetTextSize(
+					tostring(Value),
+					13,
+					Enum.Font.Gotham,
+					Vector2.new(math.huge, 32)
+				).X
+			end
+			if BoundsX > MaxWidth then
+				MaxWidth = BoundsX
 			end
 		end
-		ListSizeX = ListSizeX + 30
 
+		ListSizeX = math.max(170, MaxWidth + 30)
+		ListDirty = false
+
+		Dropdown:Display()
 		RecalculateCanvasSize()
 		RecalculateListSize()
 	end
@@ -412,7 +484,15 @@ function Element:New(Idx, Config)
 			Dropdown.Values = NewValues
 		end
 
-		Dropdown:BuildDropdownList()
+		if Dropdown.Opened then
+			Dropdown:BuildDropdownList()
+		else
+			if not ListDirty then
+				ClearBuiltChildren()
+			end
+			ListDirty = true
+			Dropdown:Display()
+		end
 	end
 
 	function Dropdown:OnChanged(Func)
@@ -424,9 +504,11 @@ function Element:New(Idx, Config)
 		if Dropdown.Multi then
 			local nTable = {}
 
-			for Value, Bool in next, Val do
-				if table.find(Dropdown.Values, Value) then
-					nTable[Value] = true
+			if type(Val) == "table" then
+				for Value, Bool in next, Val do
+					if Bool and table.find(Dropdown.Values, Value) then
+						nTable[Value] = true
+					end
 				end
 			end
 
@@ -439,32 +521,50 @@ function Element:New(Idx, Config)
 			end
 		end
 
-		Dropdown:BuildDropdownList()
+		if not ListDirty then
+			for _, Table in next, BuiltButtons do
+				Table:UpdateButton(false)
+			end
+		end
+
+		Dropdown:Display()
 
 		Library:SafeCallback(Dropdown.Callback, Dropdown.Value)
 		Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
 	end
 
 	function Dropdown:Destroy()
+		Dropdown:Close()
+		ClearBuiltChildren()
+		local OpenIdx = table.find(Library.OpenFrames, DropdownHolderCanvas)
+		if OpenIdx then
+			table.remove(Library.OpenFrames, OpenIdx)
+		end
+		Creator.CleanUp(DropdownHolderCanvas)
+		DropdownHolderCanvas:Destroy()
 		DropdownFrame:Destroy()
 		Library.Options[Idx] = nil
 	end
 
-	Dropdown:BuildDropdownList()
-	Dropdown:Display()
-
+	-- Resolve Config.Default once before displaying (zero redundant BuildDropdownList!)
 	local Defaults = {}
-
 	if type(Config.Default) == "string" then
-		local Idx = table.find(Dropdown.Values, Config.Default)
-		if Idx then
-			table.insert(Defaults, Idx)
+		local FoundIdx = table.find(Dropdown.Values, Config.Default)
+		if FoundIdx then
+			table.insert(Defaults, FoundIdx)
 		end
 	elseif type(Config.Default) == "table" then
-		for _, Value in next, Config.Default do
-			local Idx = table.find(Dropdown.Values, Value)
-			if Idx then
-				table.insert(Defaults, Idx)
+		for k, Value in next, Config.Default do
+			if type(k) == "number" then
+				local FoundIdx = table.find(Dropdown.Values, Value)
+				if FoundIdx then
+					table.insert(Defaults, FoundIdx)
+				end
+			elseif Value == true then
+				local FoundIdx = table.find(Dropdown.Values, k)
+				if FoundIdx then
+					table.insert(Defaults, FoundIdx)
+				end
 			end
 		end
 	elseif type(Config.Default) == "number" and Dropdown.Values[Config.Default] ~= nil then
@@ -478,16 +578,12 @@ function Element:New(Idx, Config)
 				Dropdown.Value[Dropdown.Values[Index]] = true
 			else
 				Dropdown.Value = Dropdown.Values[Index]
-			end
-
-			if not Config.Multi then
 				break
 			end
 		end
-
-		Dropdown:BuildDropdownList()
-		Dropdown:Display()
 	end
+
+	Dropdown:Display()
 
 	Library.Options[Idx] = Dropdown
 	return Dropdown

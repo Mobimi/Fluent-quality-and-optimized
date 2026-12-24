@@ -6,6 +6,51 @@ local Creator = require(Root.Creator)
 local New = Creator.New
 local Components = Root.Components
 
+local ActiveKeybinds = {}
+local DispatcherConn = nil
+
+local function IsMouseLeft(Key)
+	return Key == "MouseLeft" or Key == "MB1"
+end
+
+local function IsMouseRight(Key)
+	return Key == "MouseRight" or Key == "MB2"
+end
+
+local function EnsureDispatcher()
+	if DispatcherConn and DispatcherConn.Connected then
+		return
+	end
+	DispatcherConn = Creator.AddSignal(UserInputService.InputBegan, function(Input)
+		if UserInputService:GetFocusedTextBox() then
+			return
+		end
+		local InputType = Input.UserInputType
+		local KeyName = InputType == Enum.UserInputType.Keyboard and Input.KeyCode.Name or nil
+
+		for i = 1, #ActiveKeybinds do
+			local Entry = ActiveKeybinds[i]
+			if Entry and not Entry.Picking() and Entry.Keybind.Mode == "Toggle" then
+				local Key = Entry.Keybind.Value
+				if IsMouseLeft(Key) then
+					if InputType == Enum.UserInputType.MouseButton1 then
+						Entry.Keybind.Toggled = not Entry.Keybind.Toggled
+						Entry.Keybind:DoClick()
+					end
+				elseif IsMouseRight(Key) then
+					if InputType == Enum.UserInputType.MouseButton2 then
+						Entry.Keybind.Toggled = not Entry.Keybind.Toggled
+						Entry.Keybind:DoClick()
+					end
+				elseif KeyName and KeyName == Key then
+					Entry.Keybind.Toggled = not Entry.Keybind.Toggled
+					Entry.Keybind:DoClick()
+				end
+			end
+		end
+	end)
+end
+
 local Element = {}
 Element.__index = Element
 Element.__type = "Keybind"
@@ -21,10 +66,12 @@ function Element:New(Idx, Config)
 		Mode = Config.Mode or "Toggle",
 		Type = "Keybind",
 		Callback = Config.Callback or function(Value) end,
-		ChangedCallback = Config.ChangedCallback or function(New) end,
+		ChangedCallback = Config.ChangedCallback or function(NewVal) end,
 	}
 
 	local Picking = false
+	local PickEvent = nil
+	local PickEndedEvent = nil
 
 	local KeybindFrame = require(Components.Element)(Config.Title, Config.Description, self.Container, true)
 
@@ -32,7 +79,7 @@ function Element:New(Idx, Config)
 	Keybind.SetDesc = KeybindFrame.SetDesc
 
 	local KeybindDisplayLabel = New("TextLabel", {
-		FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Regular, Enum.FontStyle.Normal),
+		FontFace = Creator.Fonts.Regular,
 		Text = Config.Default,
 		TextColor3 = Color3.fromRGB(240, 240, 240),
 		TextSize = 13,
@@ -76,6 +123,27 @@ function Element:New(Idx, Config)
 		KeybindDisplayLabel,
 	})
 
+	local function CleanupPickEvents()
+		if PickEvent then
+			PickEvent:Disconnect()
+			PickEvent = nil
+		end
+		if PickEndedEvent then
+			PickEndedEvent:Disconnect()
+			PickEndedEvent = nil
+		end
+		Picking = false
+	end
+
+	local DispatcherEntry = {
+		Keybind = Keybind,
+		Picking = function()
+			return Picking
+		end,
+	}
+	table.insert(ActiveKeybinds, DispatcherEntry)
+	EnsureDispatcher()
+
 	function Keybind:GetState()
 		if UserInputService:GetFocusedTextBox() and Keybind.Mode ~= "Always" then
 			return false
@@ -90,12 +158,18 @@ function Element:New(Idx, Config)
 
 			local Key = Keybind.Value
 
-			if Key == "MouseLeft" or Key == "MouseRight" then
-				return Key == "MouseLeft" and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
-					or Key == "MouseRight"
-						and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+			if IsMouseLeft(Key) then
+				return UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+			elseif IsMouseRight(Key) then
+				return UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 			else
-				return UserInputService:IsKeyDown(Enum.KeyCode[Keybind.Value])
+				local Ok, KeyEnum = pcall(function()
+					return Enum.KeyCode[Key]
+				end)
+				if Ok and KeyEnum then
+					return UserInputService:IsKeyDown(KeyEnum)
+				end
+				return false
 			end
 		else
 			return Keybind.Toggled
@@ -103,7 +177,7 @@ function Element:New(Idx, Config)
 	end
 
 	function Keybind:SetValue(Key, Mode)
-		Key = Key or Keybind.Key
+		Key = Key or Keybind.Value
 		Mode = Mode or Keybind.Mode
 
 		KeybindDisplayLabel.Text = Key
@@ -126,11 +200,21 @@ function Element:New(Idx, Config)
 	end
 
 	function Keybind:Destroy()
+		CleanupPickEvents()
+		local EntryIdx = table.find(ActiveKeybinds, DispatcherEntry)
+		if EntryIdx then
+			local Last = #ActiveKeybinds
+			ActiveKeybinds[EntryIdx] = ActiveKeybinds[Last]
+			ActiveKeybinds[Last] = nil
+		end
 		KeybindFrame:Destroy()
 		Library.Options[Idx] = nil
 	end
 
 	Creator.AddSignal(KeybindDisplayFrame.InputBegan, function(Input)
+		if Picking then
+			return
+		end
 		if
 			Input.UserInputType == Enum.UserInputType.MouseButton1
 			or Input.UserInputType == Enum.UserInputType.Touch
@@ -138,63 +222,45 @@ function Element:New(Idx, Config)
 			Picking = true
 			KeybindDisplayLabel.Text = "..."
 
-			wait(0.2)
+			task.wait(0.2)
+			if not Picking then
+				return
+			end
 
-			local Event
-			Event = UserInputService.InputBegan:Connect(function(Input)
+			PickEvent = UserInputService.InputBegan:Connect(function(PressInput)
 				local Key
 
-				if Input.UserInputType == Enum.UserInputType.Keyboard then
-					Key = Input.KeyCode.Name
-				elseif Input.UserInputType == Enum.UserInputType.MouseButton1 then
+				if PressInput.UserInputType == Enum.UserInputType.Keyboard then
+					Key = PressInput.KeyCode.Name
+				elseif PressInput.UserInputType == Enum.UserInputType.MouseButton1 then
 					Key = "MouseLeft"
-				elseif Input.UserInputType == Enum.UserInputType.MouseButton2 then
+				elseif PressInput.UserInputType == Enum.UserInputType.MouseButton2 then
 					Key = "MouseRight"
+				else
+					return
 				end
 
-				local EndedEvent
-				EndedEvent = UserInputService.InputEnded:Connect(function(Input)
+				if PickEvent then
+					PickEvent:Disconnect()
+					PickEvent = nil
+				end
+
+				PickEndedEvent = UserInputService.InputEnded:Connect(function(ReleaseInput)
 					if
-						Input.KeyCode.Name == Key
-						or Key == "MouseLeft" and Input.UserInputType == Enum.UserInputType.MouseButton1
-						or Key == "MouseRight" and Input.UserInputType == Enum.UserInputType.MouseButton2
+						ReleaseInput.KeyCode.Name == Key
+						or (Key == "MouseLeft" and ReleaseInput.UserInputType == Enum.UserInputType.MouseButton1)
+						or (Key == "MouseRight" and ReleaseInput.UserInputType == Enum.UserInputType.MouseButton2)
 					then
-						Picking = false
+						CleanupPickEvents()
 
 						KeybindDisplayLabel.Text = Key
 						Keybind.Value = Key
 
-						Library:SafeCallback(Keybind.ChangedCallback, Input.KeyCode or Input.UserInputType)
-						Library:SafeCallback(Keybind.Changed, Input.KeyCode or Input.UserInputType)
-
-						Event:Disconnect()
-						EndedEvent:Disconnect()
+						Library:SafeCallback(Keybind.ChangedCallback, ReleaseInput.KeyCode or ReleaseInput.UserInputType)
+						Library:SafeCallback(Keybind.Changed, ReleaseInput.KeyCode or ReleaseInput.UserInputType)
 					end
 				end)
 			end)
-		end
-	end)
-
-	Creator.AddSignal(UserInputService.InputBegan, function(Input)
-		if not Picking and not UserInputService:GetFocusedTextBox() then
-			if Keybind.Mode == "Toggle" then
-				local Key = Keybind.Value
-
-				if Key == "MouseLeft" or Key == "MouseRight" then
-					if
-						Key == "MouseLeft" and Input.UserInputType == Enum.UserInputType.MouseButton1
-						or Key == "MouseRight" and Input.UserInputType == Enum.UserInputType.MouseButton2
-					then
-						Keybind.Toggled = not Keybind.Toggled
-						Keybind:DoClick()
-					end
-				elseif Input.UserInputType == Enum.UserInputType.Keyboard then
-					if Input.KeyCode.Name == Key then
-						Keybind.Toggled = not Keybind.Toggled
-						Keybind:DoClick()
-					end
-				end
-			end
 		end
 	end)
 

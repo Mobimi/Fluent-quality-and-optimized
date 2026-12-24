@@ -1,17 +1,20 @@
 local UserInputService = game:GetService("UserInputService")
-local TouchInputService = game:GetService("TouchInputService")
-local RunService = game:GetService("RunService")
-local Players = game:GetService("Players")
-
-local RenderStepped = RunService.RenderStepped
-local LocalPlayer = Players.LocalPlayer
-local Mouse = LocalPlayer:GetMouse()
 
 local Root = script.Parent.Parent
 local Creator = require(Root.Creator)
 
 local New = Creator.New
 local Components = Root.Components
+
+local HueKeypoints = {}
+for Color = 0, 1, 0.1 do
+	table.insert(HueKeypoints, ColorSequenceKeypoint.new(Color, Color3.fromHSV(Color, 1, 1)))
+end
+local SharedHueSequence = ColorSequence.new(HueKeypoints)
+local SharedAlphaSequence = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0),
+	NumberSequenceKeypoint.new(1, 1),
+})
 
 local Element = {}
 Element.__index = Element
@@ -77,6 +80,49 @@ function Element:New(Idx, Config)
 
 		local Hue, Sat, Vib = Colorpicker.Hue, Colorpicker.Sat, Colorpicker.Vib
 		local Transparency = Colorpicker.Transparency
+		local ActiveMoveConn = nil
+		local ActiveEndConn = nil
+
+		local function StopDragging()
+			if ActiveMoveConn then
+				ActiveMoveConn:Disconnect()
+				ActiveMoveConn = nil
+			end
+			if ActiveEndConn then
+				ActiveEndConn:Disconnect()
+				ActiveEndConn = nil
+			end
+		end
+
+		local function BindDrag(Target, UpdateFn)
+			Creator.AddSignal(Target.InputBegan, function(Input)
+				if
+					Input.UserInputType == Enum.UserInputType.MouseButton1
+					or Input.UserInputType == Enum.UserInputType.Touch
+				then
+					StopDragging()
+					if Input.Position then
+						UpdateFn(Input.Position.X, Input.Position.Y)
+					end
+					ActiveMoveConn = UserInputService.InputChanged:Connect(function(MoveInput)
+						if
+							MoveInput.UserInputType == Enum.UserInputType.MouseMovement
+							or MoveInput.UserInputType == Enum.UserInputType.Touch
+						then
+							UpdateFn(MoveInput.Position.X, MoveInput.Position.Y)
+						end
+					end)
+					ActiveEndConn = UserInputService.InputEnded:Connect(function(EndInput)
+						if
+							EndInput.UserInputType == Enum.UserInputType.MouseButton1
+							or EndInput.UserInputType == Enum.UserInputType.Touch
+						then
+							StopDragging()
+						end
+					end)
+				end
+			end)
+		end
 
 		local function CreateInput()
 			local Box = require(Components.Textbox)()
@@ -88,11 +134,7 @@ function Element:New(Idx, Config)
 
 		local function CreateInputLabel(Text, Pos)
 			return New("TextLabel", {
-				FontFace = Font.new(
-					"rbxasset://fonts/families/GothamSSm.json",
-					Enum.FontWeight.Medium,
-					Enum.FontStyle.Normal
-				),
+				FontFace = Creator.Fonts.Medium,
 				Text = Text,
 				TextColor3 = Color3.fromRGB(240, 240, 240),
 				TextSize = 13,
@@ -109,7 +151,7 @@ function Element:New(Idx, Config)
 
 		local function GetRGB()
 			local Value = Color3.fromHSV(Hue, Sat, Vib)
-			return { R = math.floor(Value.r * 255), G = math.floor(Value.g * 255), B = math.floor(Value.b * 255) }
+			return math.floor(Value.R * 255), math.floor(Value.G * 255), math.floor(Value.B * 255)
 		end
 
 		local SatCursor = New("ImageLabel", {
@@ -144,7 +186,7 @@ function Element:New(Idx, Config)
 			}),
 		})
 
-		local OldColorFrameChecker = New("ImageLabel", {
+		New("ImageLabel", {
 			Image = "http://www.roblox.com/asset/?id=14204231522",
 			ImageTransparency = 0.45,
 			ScaleType = Enum.ScaleType.Tile,
@@ -174,7 +216,7 @@ function Element:New(Idx, Config)
 			}),
 		})
 
-		local DialogDisplayFrameChecker = New("ImageLabel", {
+		New("ImageLabel", {
 			Image = "http://www.roblox.com/asset/?id=14204231522",
 			ImageTransparency = 0.45,
 			ScaleType = Enum.ScaleType.Tile,
@@ -194,14 +236,8 @@ function Element:New(Idx, Config)
 			DialogDisplayFrame,
 		})
 
-		local SequenceTable = {}
-
-		for Color = 0, 1, 0.1 do
-			table.insert(SequenceTable, ColorSequenceKeypoint.new(Color, Color3.fromHSV(Color, 1, 1)))
-		end
-
 		local HueSliderGradient = New("UIGradient", {
-			Color = ColorSequence.new(SequenceTable),
+			Color = SharedHueSequence,
 			Rotation = 90,
 		})
 
@@ -276,10 +312,7 @@ function Element:New(Idx, Config)
 				Size = UDim2.fromScale(1, 1),
 			}, {
 				New("UIGradient", {
-					Transparency = NumberSequence.new({
-						NumberSequenceKeypoint.new(0, 0),
-						NumberSequenceKeypoint.new(1, 1),
-					}),
+					Transparency = SharedAlphaSequence,
 					Rotation = 270,
 				}),
 				New("UICorner", {
@@ -303,7 +336,6 @@ function Element:New(Idx, Config)
 					TileSize = UDim2.fromOffset(40, 40),
 					BackgroundTransparency = 1,
 					Size = UDim2.fromScale(1, 1),
-					Parent = Dialog.Root,
 				}, {
 					New("UICorner", {
 						CornerRadius = UDim.new(1, 0),
@@ -315,21 +347,22 @@ function Element:New(Idx, Config)
 		end
 
 		local function Display()
+			local CurrentColor = Color3.fromHSV(Hue, Sat, Vib)
 			SatVibMap.BackgroundColor3 = Color3.fromHSV(Hue, 1, 1)
 			HueDrag.Position = UDim2.new(0, -1, Hue, -6)
 			SatCursor.Position = UDim2.new(Sat, 0, 1 - Vib, 0)
-			DialogDisplayFrame.BackgroundColor3 = Color3.fromHSV(Hue, Sat, Vib)
+			DialogDisplayFrame.BackgroundColor3 = CurrentColor
 
-			HexInput.Input.Text = "#" .. Color3.fromHSV(Hue, Sat, Vib):ToHex()
-			RedInput.Input.Text = GetRGB()["R"]
-			GreenInput.Input.Text = GetRGB()["G"]
-			BlueInput.Input.Text = GetRGB()["B"]
+			HexInput.Input.Text = "#" .. CurrentColor:ToHex()
+			RedInput.Input.Text = math.floor(CurrentColor.R * 255)
+			GreenInput.Input.Text = math.floor(CurrentColor.G * 255)
+			BlueInput.Input.Text = math.floor(CurrentColor.B * 255)
 
 			if Config.Transparency then
-				TransparencyColor.BackgroundColor3 = Color3.fromHSV(Hue, Sat, Vib)
+				TransparencyColor.BackgroundColor3 = CurrentColor
 				DialogDisplayFrame.BackgroundTransparency = Transparency
 				TransparencyDrag.Position = UDim2.new(0, -1, 1 - Transparency, -6)
-				AlphaInput.Input.Text = require(Root):Round((1 - Transparency) * 100, 0) .. "%"
+				AlphaInput.Input.Text = Library:Round((1 - Transparency) * 100, 0) .. "%"
 			end
 		end
 
@@ -345,10 +378,11 @@ function Element:New(Idx, Config)
 
 		Creator.AddSignal(RedInput.Input.FocusLost, function(Enter)
 			if Enter then
-				local CurrentColor = GetRGB()
-				local Success, Result = pcall(Color3.fromRGB, RedInput.Input.Text, CurrentColor["G"], CurrentColor["B"])
-				if Success and typeof(Result) == "Color3" then
-					if tonumber(RedInput.Input.Text) <= 255 then
+				local _, G, B = GetRGB()
+				local Num = tonumber(RedInput.Input.Text)
+				if Num and Num >= 0 and Num <= 255 then
+					local Success, Result = pcall(Color3.fromRGB, Num, G, B)
+					if Success and typeof(Result) == "Color3" then
 						Hue, Sat, Vib = Color3.toHSV(Result)
 					end
 				end
@@ -358,11 +392,11 @@ function Element:New(Idx, Config)
 
 		Creator.AddSignal(GreenInput.Input.FocusLost, function(Enter)
 			if Enter then
-				local CurrentColor = GetRGB()
-				local Success, Result =
-					pcall(Color3.fromRGB, CurrentColor["R"], GreenInput.Input.Text, CurrentColor["B"])
-				if Success and typeof(Result) == "Color3" then
-					if tonumber(GreenInput.Input.Text) <= 255 then
+				local R, _, B = GetRGB()
+				local Num = tonumber(GreenInput.Input.Text)
+				if Num and Num >= 0 and Num <= 255 then
+					local Success, Result = pcall(Color3.fromRGB, R, Num, B)
+					if Success and typeof(Result) == "Color3" then
 						Hue, Sat, Vib = Color3.toHSV(Result)
 					end
 				end
@@ -372,11 +406,11 @@ function Element:New(Idx, Config)
 
 		Creator.AddSignal(BlueInput.Input.FocusLost, function(Enter)
 			if Enter then
-				local CurrentColor = GetRGB()
-				local Success, Result =
-					pcall(Color3.fromRGB, CurrentColor["R"], CurrentColor["G"], BlueInput.Input.Text)
-				if Success and typeof(Result) == "Color3" then
-					if tonumber(BlueInput.Input.Text) <= 255 then
+				local R, G, _ = GetRGB()
+				local Num = tonumber(BlueInput.Input.Text)
+				if Num and Num >= 0 and Num <= 255 then
+					local Success, Result = pcall(Color3.fromRGB, R, G, Num)
+					if Success and typeof(Result) == "Color3" then
 						Hue, Sat, Vib = Color3.toHSV(Result)
 					end
 				end
@@ -389,7 +423,7 @@ function Element:New(Idx, Config)
 				if Enter then
 					pcall(function()
 						local Value = tonumber(AlphaInput.Input.Text)
-						if Value >= 0 and Value <= 100 then
+						if Value and Value >= 0 and Value <= 100 then
 							Transparency = 1 - Value * 0.01
 						end
 					end)
@@ -398,62 +432,45 @@ function Element:New(Idx, Config)
 			end)
 		end
 
-		Creator.AddSignal(SatVibMap.InputBegan, function(Input)
-			if
-				Input.UserInputType == Enum.UserInputType.MouseButton1
-				or Input.UserInputType == Enum.UserInputType.Touch
-			then
-				while UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-					local MinX = SatVibMap.AbsolutePosition.X
-					local MaxX = MinX + SatVibMap.AbsoluteSize.X
-					local MouseX = math.clamp(Mouse.X, MinX, MaxX)
-
-					local MinY = SatVibMap.AbsolutePosition.Y
-					local MaxY = MinY + SatVibMap.AbsoluteSize.Y
-					local MouseY = math.clamp(Mouse.Y, MinY, MaxY)
-
-					Sat = (MouseX - MinX) / (MaxX - MinX)
-					Vib = 1 - ((MouseY - MinY) / (MaxY - MinY))
-					Display()
-
-					RenderStepped:Wait()
-				end
+		BindDrag(SatVibMap, function(PosX, PosY)
+			local SizeX = SatVibMap.AbsoluteSize.X
+			local SizeY = SatVibMap.AbsoluteSize.Y
+			if SizeX <= 0 or SizeY <= 0 then
+				return
 			end
+			local MinX = SatVibMap.AbsolutePosition.X
+			local MinY = SatVibMap.AbsolutePosition.Y
+			Sat = math.clamp((PosX - MinX) / SizeX, 0, 1)
+			Vib = 1 - math.clamp((PosY - MinY) / SizeY, 0, 1)
+			Display()
 		end)
 
-		Creator.AddSignal(HueSlider.InputBegan, function(Input)
-			if
-				Input.UserInputType == Enum.UserInputType.MouseButton1
-				or Input.UserInputType == Enum.UserInputType.Touch
-			then
-				while UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-					local MinY = HueSlider.AbsolutePosition.Y
-					local MaxY = MinY + HueSlider.AbsoluteSize.Y
-					local MouseY = math.clamp(Mouse.Y, MinY, MaxY)
-
-					Hue = ((MouseY - MinY) / (MaxY - MinY))
-					Display()
-
-					RenderStepped:Wait()
-				end
+		BindDrag(HueSlider, function(_, PosY)
+			local SizeY = HueSlider.AbsoluteSize.Y
+			if SizeY <= 0 then
+				return
 			end
+			local MinY = HueSlider.AbsolutePosition.Y
+			Hue = math.clamp((PosY - MinY) / SizeY, 0, 1)
+			Display()
 		end)
 
 		if Config.Transparency then
-			Creator.AddSignal(TransparencySlider.InputBegan, function(Input)
-				if Input.UserInputType == Enum.UserInputType.MouseButton1 then
-					while UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-						local MinY = TransparencySlider.AbsolutePosition.Y
-						local MaxY = MinY + TransparencySlider.AbsoluteSize.Y
-						local MouseY = math.clamp(Mouse.Y, MinY, MaxY)
-
-						Transparency = 1 - ((MouseY - MinY) / (MaxY - MinY))
-						Display()
-
-						RenderStepped:Wait()
-					end
+			BindDrag(TransparencySlider, function(_, PosY)
+				local SizeY = TransparencySlider.AbsoluteSize.Y
+				if SizeY <= 0 then
+					return
 				end
+				local MinY = TransparencySlider.AbsolutePosition.Y
+				Transparency = 1 - math.clamp((PosY - MinY) / SizeY, 0, 1)
+				Display()
 			end)
+		end
+
+		local OrigClose = Dialog.Close
+		function Dialog:Close()
+			StopDragging()
+			OrigClose(self)
 		end
 
 		Display()

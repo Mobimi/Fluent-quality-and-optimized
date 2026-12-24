@@ -1,10 +1,5 @@
-local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 local LocalPlayer = game:GetService("Players").LocalPlayer
-local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
-local Camera = game:GetService("Workspace").CurrentCamera
-local Mouse = LocalPlayer:GetMouse()
 
 local Root = script
 local Creator = require(Root.Creator)
@@ -76,13 +71,14 @@ function Library:Round(Number, Factor)
 		return math.floor(Number)
 	end
 	Number = tostring(Number)
-	return Number:find("%.") and tonumber(Number:sub(1, Number:find("%.") + Factor)) or Number
+	local dot = Number:find("%.")
+	return dot and tonumber(Number:sub(1, dot + Factor)) or tonumber(Number) or Number
 end
 
 local Icons = require(Root.Icons).assets
 function Library:GetIcon(Name)
-	if Name ~= nil and Icons["lucide-" .. Name] then
-		return Icons["lucide-" .. Name]
+	if Name ~= nil and Name ~= "" then
+		return Icons[Name]
 	end
 	return nil
 end
@@ -131,7 +127,7 @@ function Library:CreateWindow(Config)
 	})
 
 	Library.Window = Window
-	Library:SetTheme(Config.Theme)
+	Library:SetTheme(Library.Theme)
 
 	return Window
 end
@@ -147,9 +143,17 @@ function Library:Destroy()
 	if Library.Window then
 		Library.Unloaded = true
 		if Library.UseAcrylic then
-			Library.Window.AcrylicPaint.Model:Destroy()
+			if Library.Window.AcrylicPaint and Library.Window.AcrylicPaint.Model then
+				Library.Window.AcrylicPaint.Model:Destroy()
+			end
+			Acrylic.Destroy()
+		end
+		if Library.Window.Destroy then
+			Library.Window:Destroy()
 		end
 		Creator.Disconnect()
+		table.clear(Library.OpenFrames)
+		table.clear(Library.Options)
 		Library.GUI:Destroy()
 	end
 end
@@ -158,7 +162,11 @@ function Library:ToggleAcrylic(Value)
 	if Library.Window then
 		if Library.UseAcrylic then
 			Library.Acrylic = Value
-			Library.Window.AcrylicPaint.Model.Transparency = Value and 0.98 or 1
+			if Library.Window.AcrylicPaint.SetVisibility then
+				Library.Window.AcrylicPaint.SetVisibility(Value and not Library.Window.Minimized)
+			elseif Library.Window.AcrylicPaint.Model then
+				Library.Window.AcrylicPaint.Model.Transparency = Value and 0.98 or 1
+			end
 			if Value then
 				Acrylic.Enable()
 			else

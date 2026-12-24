@@ -7,7 +7,13 @@ function Instant.new(targetValue)
 	}, Instant)
 end
 
-function Instant:step()
+function Instant:step(state)
+	if state then
+		state.complete = true
+		state.value = self._targetValue
+		state.velocity = 0
+		return state
+	end
 	return {
 		complete = true,
 		value = self._targetValue,
