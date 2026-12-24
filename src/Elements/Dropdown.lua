@@ -12,6 +12,416 @@ local New = Creator.New
 local Components = Root.Components
 
 local OpenTweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+local MAX_POOLED_ROWS = 150
+local SEARCH_BAR_HEIGHT = 33
+
+-- Single shared pooled popup per Library.GUI (caps RAM regardless of how many Dropdowns exist)
+local SharedPopup = nil
+
+local function GetSharedPopup(Library)
+	if SharedPopup and SharedPopup.GUI == Library.GUI and SharedPopup.Canvas and SharedPopup.Canvas.Parent then
+		return SharedPopup
+	end
+
+	local ListLayout = New("UIListLayout", {
+		Padding = UDim.new(0, 3),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	})
+
+	local ScrollFrame = New("ScrollingFrame", {
+		Size = UDim2.new(1, -5, 1, -10),
+		Position = UDim2.fromOffset(5, 5),
+		BackgroundTransparency = 1,
+		BottomImage = "rbxassetid://6889812791",
+		MidImage = "rbxassetid://6889812721",
+		TopImage = "rbxassetid://6276641225",
+		ScrollBarImageColor3 = Color3.fromRGB(255, 255, 255),
+		ScrollBarImageTransparency = 0.95,
+		ScrollBarThickness = 4,
+		BorderSizePixel = 0,
+		CanvasSize = UDim2.fromScale(0, 0),
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+	}, {
+		ListLayout,
+	})
+
+	local HolderFrame = New("Frame", {
+		Size = UDim2.fromScale(1, 0.6),
+		ThemeTag = {
+			BackgroundColor3 = "DropdownHolder",
+		},
+	}, {
+		ScrollFrame,
+		New("UICorner", {
+			CornerRadius = UDim.new(0, 7),
+		}),
+		New("UIStroke", {
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			ThemeTag = {
+				Color = "DropdownBorder",
+			},
+		}),
+		New("ImageLabel", {
+			BackgroundTransparency = 1,
+			Image = "http://www.roblox.com/asset/?id=5554236805",
+			ScaleType = Enum.ScaleType.Slice,
+			SliceCenter = Rect.new(23, 23, 277, 277),
+			Size = UDim2.fromScale(1, 1) + UDim2.fromOffset(30, 30),
+			Position = UDim2.fromOffset(-15, -15),
+			ImageColor3 = Color3.fromRGB(0, 0, 0),
+			ImageTransparency = 0.1,
+		}),
+	})
+
+	local SearchBox = require(Components.Textbox)(HolderFrame, true)
+	SearchBox.Frame.Position = UDim2.fromOffset(5, 5)
+	SearchBox.Frame.Size = UDim2.new(1, -10, 0, 28)
+	SearchBox.Frame.Visible = false
+	SearchBox.Input.PlaceholderText = "Search..."
+	SearchBox.Input.TextSize = 13
+
+	local Canvas = New("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.fromOffset(170, 300),
+		Parent = Library.GUI,
+		Visible = false,
+	}, {
+		HolderFrame,
+		New("UISizeConstraint", {
+			MinSize = Vector2.new(170, 0),
+		}),
+	})
+	table.insert(Library.OpenFrames, Canvas)
+
+	local Popup = {
+		GUI = Library.GUI,
+		Canvas = Canvas,
+		HolderFrame = HolderFrame,
+		ScrollFrame = ScrollFrame,
+		ListLayout = ListLayout,
+		SearchBox = SearchBox,
+		RowPool = {},
+		Active = nil,
+		OutsideClickConn = nil,
+		PositionConn = nil,
+		VisibleRowCount = 0,
+	}
+
+	local function AcquireRow(Index)
+		local Row = Popup.RowPool[Index]
+		if Row then
+			return Row
+		end
+
+		local ButtonSelector = New("Frame", {
+			Size = UDim2.fromOffset(4, 6),
+			BackgroundColor3 = Color3.fromRGB(76, 194, 255),
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(-1, 16),
+			AnchorPoint = Vector2.new(0, 0.5),
+			ThemeTag = {
+				BackgroundColor3 = "Accent",
+			},
+		}, {
+			New("UICorner", {
+				CornerRadius = UDim.new(0, 2),
+			}),
+		})
+
+		local ButtonLabel = New("TextLabel", {
+			FontFace = Creator.Fonts.Regular,
+			Text = "",
+			TextColor3 = Color3.fromRGB(200, 200, 200),
+			TextSize = 13,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1,
+			Size = UDim2.fromScale(1, 1),
+			Position = UDim2.fromOffset(10, 0),
+			Name = "ButtonLabel",
+			ThemeTag = {
+				TextColor3 = "Text",
+			},
+		})
+
+		local Button = New("TextButton", {
+			Size = UDim2.new(1, -5, 0, 32),
+			BackgroundTransparency = 1,
+			ZIndex = 23,
+			Text = "",
+			Visible = false,
+			Parent = ScrollFrame,
+			ThemeTag = {
+				BackgroundColor3 = "DropdownOption",
+			},
+		}, {
+			ButtonSelector,
+			ButtonLabel,
+			New("UICorner", {
+				CornerRadius = UDim.new(0, 6),
+			}),
+		})
+
+		Row = {
+			Button = Button,
+			Selector = ButtonSelector,
+			Label = ButtonLabel,
+			Value = nil,
+			Selected = false,
+			BackMotor = nil,
+			SetBackTransparency = nil,
+			SelMotor = nil,
+			SetSelTransparency = nil,
+			SelectorSizeMotor = nil,
+		}
+
+		local function EnsureBackMotor()
+			if not Row.SetBackTransparency then
+				local motor, setter = Creator.SpringMotor(Button.BackgroundTransparency, Button, "BackgroundTransparency")
+				Row.BackMotor = motor
+				Row.SetBackTransparency = setter
+			end
+			return Row.SetBackTransparency
+		end
+
+		local function EnsureSelMotors()
+			if not Row.SetSelTransparency then
+				local motor, setter = Creator.SpringMotor(
+					ButtonSelector.BackgroundTransparency,
+					ButtonSelector,
+					"BackgroundTransparency"
+				)
+				Row.SelMotor = motor
+				Row.SetSelTransparency = setter
+			end
+			if not Row.SelectorSizeMotor then
+				local sizeMotor = Flipper.SingleMotor.new(ButtonSelector.Size.Y.Offset)
+				sizeMotor:onStep(function(val)
+					ButtonSelector.Size = UDim2.new(0, 4, 0, val)
+				end)
+				Creator.RegisterMotor(ButtonSelector, sizeMotor, false)
+				Row.SelectorSizeMotor = sizeMotor
+			end
+		end
+
+		function Row:ApplyState(IsSelected, Animate)
+			local WasSelected = Row.Selected
+			Row.Selected = IsSelected
+
+			if Animate then
+				EnsureBackMotor()(IsSelected and 0.89 or 1)
+				if WasSelected ~= IsSelected or Row.SetSelTransparency then
+					EnsureSelMotors()
+					Row.SelectorSizeMotor:setGoal(Flipper.Spring.new(IsSelected and 14 or 6, { frequency = 6 }))
+					Row.SetSelTransparency(IsSelected and 0 or 1)
+				end
+			else
+				if Row.BackMotor then
+					Row.BackMotor:stop()
+				end
+				if Row.SelMotor then
+					Row.SelMotor:stop()
+				end
+				if Row.SelectorSizeMotor then
+					Row.SelectorSizeMotor:stop()
+				end
+				Button.BackgroundTransparency = IsSelected and 0.89 or 1
+				ButtonSelector.Size = UDim2.fromOffset(4, IsSelected and 14 or 6)
+				ButtonSelector.BackgroundTransparency = IsSelected and 0 or 1
+			end
+		end
+
+		Creator.AddSignal(Button.MouseEnter, function()
+			EnsureBackMotor()(Row.Selected and 0.85 or 0.89)
+		end)
+		Creator.AddSignal(Button.MouseLeave, function()
+			EnsureBackMotor()(Row.Selected and 0.89 or 1)
+		end)
+		Creator.AddSignal(Button.MouseButton1Down, function()
+			EnsureBackMotor()(0.92)
+		end)
+		Creator.AddSignal(Button.MouseButton1Up, function()
+			EnsureBackMotor()(Row.Selected and 0.85 or 0.89)
+		end)
+
+		Creator.AddSignal(ButtonLabel.InputBegan, function(Input)
+			if
+				Input.UserInputType == Enum.UserInputType.MouseButton1
+				or Input.UserInputType == Enum.UserInputType.Touch
+			then
+				local Active = Popup.Active
+				if not Active then
+					return
+				end
+
+				local Val = Row.Value
+				local Try = not Row.Selected
+				if Active:GetActiveValues() == 1 and not Try and not Active._AllowNull then
+					return
+				end
+
+				if Active.Multi then
+					Active.Value[Val] = Try and true or nil
+					Row:ApplyState(Try, true)
+				else
+					Active.Value = Try and Val or nil
+					Popup:RefreshStates(true)
+				end
+
+				Active:Display()
+				Library:SafeCallback(Active.Callback, Active.Value)
+				Library:SafeCallback(Active.Changed, Active.Value)
+			end
+		end)
+
+		Popup.RowPool[Index] = Row
+		return Row
+	end
+
+	function Popup:RefreshStates(Animate)
+		local Active = Popup.Active
+		if not Active then
+			return
+		end
+		for i = 1, Popup.VisibleRowCount do
+			local Row = Popup.RowPool[i]
+			if Row then
+				local IsSelected
+				if Active.Multi then
+					IsSelected = Active.Value[Row.Value] == true
+				else
+					IsSelected = Active.Value == Row.Value
+				end
+				Row:ApplyState(IsSelected, Animate)
+			end
+		end
+	end
+
+	function Popup:RecalculatePosition()
+		local Active = Popup.Active
+		if not Active or not Active._Inner then
+			return
+		end
+		local Inner = Active._Inner
+		local Camera = Workspace.CurrentCamera
+		local ViewportY = Camera and Camera.ViewportSize.Y or 1080
+		local Add = 0
+		if ViewportY - Inner.AbsolutePosition.Y < Canvas.AbsoluteSize.Y - 5 then
+			Add = Canvas.AbsoluteSize.Y - 5 - (ViewportY - Inner.AbsolutePosition.Y) + 40
+		end
+		Canvas.Position = UDim2.fromOffset(Inner.AbsolutePosition.X - 1, Inner.AbsolutePosition.Y - 5 - Add)
+	end
+
+	function Popup:Render(Dropdown, FilterText)
+		local Values = Dropdown.Values or {}
+		local UseSearch = Dropdown.Searchable == true
+		local Query = (UseSearch and FilterText and FilterText ~= "") and string.lower(FilterText) or nil
+
+		SearchBox.Frame.Visible = UseSearch
+		if UseSearch then
+			ScrollFrame.Position = UDim2.fromOffset(5, 5 + SEARCH_BAR_HEIGHT)
+			ScrollFrame.Size = UDim2.new(1, -5, 1, -10 - SEARCH_BAR_HEIGHT)
+		else
+			ScrollFrame.Position = UDim2.fromOffset(5, 5)
+			ScrollFrame.Size = UDim2.new(1, -5, 1, -10)
+		end
+
+		table.clear(Dropdown.Buttons)
+		local VisibleIdx = 0
+		local MaxWidth = 0
+
+		for _, Val in next, Values do
+			local StrVal = tostring(Val)
+			if not Query or string.find(string.lower(StrVal), Query, 1, true) then
+				VisibleIdx = VisibleIdx + 1
+				local Row = AcquireRow(VisibleIdx)
+				Row.Value = Val
+				Row.Label.Text = StrVal
+				Row.Button.LayoutOrder = VisibleIdx
+				Row.Button.Visible = true
+
+				local IsSelected
+				if Dropdown.Multi then
+					IsSelected = Dropdown.Value[Val] == true
+				else
+					IsSelected = Dropdown.Value == Val
+				end
+				Row:ApplyState(IsSelected, false)
+				Dropdown.Buttons[Row.Button] = Row
+
+				local BoundsX = TextService:GetTextSize(StrVal, 13, Enum.Font.Gotham, Vector2.new(math.huge, 32)).X
+				if Row.Label.TextBounds.X > BoundsX then
+					BoundsX = Row.Label.TextBounds.X
+				end
+				if BoundsX > MaxWidth then
+					MaxWidth = BoundsX
+				end
+			end
+		end
+
+		Popup.VisibleRowCount = VisibleIdx
+
+		for i = VisibleIdx + 1, #Popup.RowPool do
+			local Row = Popup.RowPool[i]
+			if Row then
+				Row.Button.Visible = false
+				Row.Value = nil
+			end
+		end
+
+		-- Cap steady-state pool size so opening one giant 500-item list doesn't retain 500 rows forever
+		if #Popup.RowPool > MAX_POOLED_ROWS and VisibleIdx < 50 then
+			for i = #Popup.RowPool, MAX_POOLED_ROWS + 1, -1 do
+				local Row = table.remove(Popup.RowPool, i)
+				if Row then
+					Creator.CleanUp(Row.Button)
+					Row.Button:Destroy()
+				end
+			end
+			Creator.SweepSignals()
+		end
+
+		local ListSizeX = math.max(170, MaxWidth + 30)
+		local ContentHeight = VisibleIdx > 0 and (VisibleIdx * 32 + (VisibleIdx - 1) * 3) or 0
+		local ExtraHeight = UseSearch and SEARCH_BAR_HEIGHT or 0
+
+		ScrollFrame.CanvasSize = UDim2.fromOffset(0, ContentHeight)
+		if VisibleIdx > 10 then
+			Canvas.Size = UDim2.fromOffset(ListSizeX, 392 + ExtraHeight)
+		else
+			Canvas.Size = UDim2.fromOffset(ListSizeX, ContentHeight + 10 + ExtraHeight)
+		end
+	end
+
+	function Popup:DisconnectOpenSignals()
+		if Popup.OutsideClickConn then
+			Popup.OutsideClickConn:Disconnect()
+			Popup.OutsideClickConn = nil
+		end
+		if Popup.PositionConn then
+			Popup.PositionConn:Disconnect()
+			Popup.PositionConn = nil
+		end
+	end
+
+	Creator.AddSignal(SearchBox.Input:GetPropertyChangedSignal("Text"), function()
+		local Active = Popup.Active
+		if Active and Active.Opened and Active.Searchable then
+			Popup:Render(Active, SearchBox.Input.Text)
+			Popup:RecalculatePosition()
+		end
+	end)
+
+	Library.CloseDropdowns = function()
+		if Popup.Active then
+			Popup.Active:Close()
+		end
+	end
+
+	SharedPopup = Popup
+	return Popup
+end
 
 local Element = {}
 Element.__index = Element
@@ -24,16 +434,14 @@ function Element:New(Idx, Config)
 		Values = Config.Values or {},
 		Value = Config.Multi and {} or nil,
 		Multi = Config.Multi,
+		Searchable = Config.Searchable == true,
+		SearchPlaceholder = Config.SearchPlaceholder or "Search...",
 		Buttons = {},
 		Opened = false,
 		Type = "Dropdown",
 		Callback = Config.Callback or function() end,
+		_AllowNull = Config.AllowNull,
 	}
-
-	local ListDirty = true
-	local BuiltButtons = {}
-	local OutsideClickConn = nil
-	local PositionConn = nil
 
 	local DropdownFrame = require(Components.Element)(Config.Title, Config.Description, self.Container, false)
 	DropdownFrame.DescLabel.Size = UDim2.new(1, -170, 0, 14)
@@ -92,150 +500,68 @@ function Element:New(Idx, Config)
 		DropdownIco,
 		DropdownDisplay,
 	})
+	Dropdown._Inner = DropdownInner
 
-	local DropdownListLayout = New("UIListLayout", {
-		Padding = UDim.new(0, 3),
-	})
-
-	local DropdownScrollFrame = New("ScrollingFrame", {
-		Size = UDim2.new(1, -5, 1, -10),
-		Position = UDim2.fromOffset(5, 5),
-		BackgroundTransparency = 1,
-		BottomImage = "rbxassetid://6889812791",
-		MidImage = "rbxassetid://6889812721",
-		TopImage = "rbxassetid://6276641225",
-		ScrollBarImageColor3 = Color3.fromRGB(255, 255, 255),
-		ScrollBarImageTransparency = 0.95,
-		ScrollBarThickness = 4,
-		BorderSizePixel = 0,
-		CanvasSize = UDim2.fromScale(0, 0),
-	}, {
-		DropdownListLayout,
-	})
-
-	local DropdownHolderFrame = New("Frame", {
-		Size = UDim2.fromScale(1, 0.6),
-		ThemeTag = {
-			BackgroundColor3 = "DropdownHolder",
-		},
-	}, {
-		DropdownScrollFrame,
-		New("UICorner", {
-			CornerRadius = UDim.new(0, 7),
-		}),
-		New("UIStroke", {
-			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-			ThemeTag = {
-				Color = "DropdownBorder",
-			},
-		}),
-		New("ImageLabel", {
-			BackgroundTransparency = 1,
-			Image = "http://www.roblox.com/asset/?id=5554236805",
-			ScaleType = Enum.ScaleType.Slice,
-			SliceCenter = Rect.new(23, 23, 277, 277),
-			Size = UDim2.fromScale(1, 1) + UDim2.fromOffset(30, 30),
-			Position = UDim2.fromOffset(-15, -15),
-			ImageColor3 = Color3.fromRGB(0, 0, 0),
-			ImageTransparency = 0.1,
-		}),
-	})
-
-	local DropdownHolderCanvas = New("Frame", {
-		BackgroundTransparency = 1,
-		Size = UDim2.fromOffset(170, 300),
-		Parent = self.Library.GUI,
-		Visible = false,
-	}, {
-		DropdownHolderFrame,
-		New("UISizeConstraint", {
-			MinSize = Vector2.new(170, 0),
-		}),
-	})
-	table.insert(Library.OpenFrames, DropdownHolderCanvas)
-
-	local function RecalculateListPosition()
-		local Camera = Workspace.CurrentCamera
-		local ViewportY = Camera and Camera.ViewportSize.Y or 1080
-		local Add = 0
-		if ViewportY - DropdownInner.AbsolutePosition.Y < DropdownHolderCanvas.AbsoluteSize.Y - 5 then
-			Add = DropdownHolderCanvas.AbsoluteSize.Y
-				- 5
-				- (ViewportY - DropdownInner.AbsolutePosition.Y)
-				+ 40
-		end
-		DropdownHolderCanvas.Position =
-			UDim2.fromOffset(DropdownInner.AbsolutePosition.X - 1, DropdownInner.AbsolutePosition.Y - 5 - Add)
-	end
-
-	local ListSizeX = 170
-	local function RecalculateListSize()
-		if #Dropdown.Values > 10 then
-			DropdownHolderCanvas.Size = UDim2.fromOffset(ListSizeX, 392)
-		else
-			DropdownHolderCanvas.Size = UDim2.fromOffset(ListSizeX, DropdownListLayout.AbsoluteContentSize.Y + 10)
-		end
-	end
-
-	local function RecalculateCanvasSize()
-		DropdownScrollFrame.CanvasSize = UDim2.fromOffset(0, DropdownListLayout.AbsoluteContentSize.Y)
-	end
-
-	local function ClearBuiltChildren()
-		for _, Child in next, DropdownScrollFrame:GetChildren() do
-			if not Child:IsA("UIListLayout") then
-				Creator.CleanUp(Child)
-				Child:Destroy()
-			end
-		end
-		table.clear(BuiltButtons)
-		table.clear(Dropdown.Buttons)
-		Creator.SweepSignals()
-	end
-
-	local function DisconnectOpenSignals()
-		if OutsideClickConn then
-			OutsideClickConn:Disconnect()
-			OutsideClickConn = nil
-		end
-		if PositionConn then
-			PositionConn:Disconnect()
-			PositionConn = nil
-		end
-	end
+	-- Ensure single shared popup exists on Library.GUI (1 frame total across all Dropdowns)
+	GetSharedPopup(Library)
 
 	Creator.AddSignal(DropdownInner.MouseButton1Click, function()
-		Dropdown:Open()
+		if Dropdown.Opened then
+			Dropdown:Close()
+		else
+			Dropdown:Open()
+		end
 	end)
 
 	local ScrollFrame = self.ScrollFrame
+
 	function Dropdown:Open()
+		local Popup = GetSharedPopup(Library)
+		if Popup.Active and Popup.Active ~= Dropdown then
+			Popup.Active:Close()
+		end
 		if Dropdown.Opened then
 			return
 		end
-		if ListDirty then
-			Dropdown:BuildDropdownList()
-		end
+
+		Popup.Active = Dropdown
 		Dropdown.Opened = true
 		ScrollFrame.ScrollingEnabled = false
-		RecalculateListPosition()
-		DropdownHolderCanvas.Visible = true
-		TweenService:Create(DropdownHolderFrame, OpenTweenInfo, { Size = UDim2.fromScale(1, 1) }):Play()
 
-		DisconnectOpenSignals()
-		PositionConn = DropdownInner:GetPropertyChangedSignal("AbsolutePosition"):Connect(RecalculateListPosition)
-		OutsideClickConn = UserInputService.InputBegan:Connect(function(Input)
+		Popup.SearchBox.Input.PlaceholderText = Dropdown.SearchPlaceholder
+		Popup.SearchBox.Input.Text = ""
+		Popup:Render(Dropdown, "")
+		Popup:RecalculatePosition()
+
+		Popup.Canvas.Visible = true
+		Popup.HolderFrame.Size = UDim2.fromScale(1, 0.6)
+		TweenService:Create(Popup.HolderFrame, OpenTweenInfo, { Size = UDim2.fromScale(1, 1) }):Play()
+
+		Popup:DisconnectOpenSignals()
+		Popup.PositionConn = DropdownInner:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
+			Popup:RecalculatePosition()
+		end)
+		Popup.OutsideClickConn = UserInputService.InputBegan:Connect(function(Input)
 			if
 				Input.UserInputType == Enum.UserInputType.MouseButton1
 				or Input.UserInputType == Enum.UserInputType.Touch
 			then
-				local AbsPos, AbsSize = DropdownHolderFrame.AbsolutePosition, DropdownHolderFrame.AbsoluteSize
-				if
-					Mouse.X < AbsPos.X
-					or Mouse.X > AbsPos.X + AbsSize.X
-					or Mouse.Y < (AbsPos.Y - 20 - 1)
-					or Mouse.Y > AbsPos.Y + AbsSize.Y
-				then
+				local PosX = Input.Position and Input.Position.X or Mouse.X
+				local PosY = Input.Position and Input.Position.Y or Mouse.Y
+
+				local AbsPos, AbsSize = Popup.HolderFrame.AbsolutePosition, Popup.HolderFrame.AbsoluteSize
+				local InsidePopup = PosX >= AbsPos.X
+					and PosX <= AbsPos.X + AbsSize.X
+					and PosY >= (AbsPos.Y - 21)
+					and PosY <= AbsPos.Y + AbsSize.Y
+
+				local InnerPos, InnerSize = DropdownInner.AbsolutePosition, DropdownInner.AbsoluteSize
+				local InsideTrigger = PosX >= InnerPos.X
+					and PosX <= InnerPos.X + InnerSize.X
+					and PosY >= InnerPos.Y
+					and PosY <= InnerPos.Y + InnerSize.Y
+
+				if not InsidePopup and not InsideTrigger then
 					Dropdown:Close()
 				end
 			end
@@ -247,17 +573,22 @@ function Element:New(Idx, Config)
 			return
 		end
 		Dropdown.Opened = false
-		DisconnectOpenSignals()
 		ScrollFrame.ScrollingEnabled = true
-		DropdownHolderFrame.Size = UDim2.fromScale(1, 0.6)
-		DropdownHolderCanvas.Visible = false
+
+		local Popup = SharedPopup
+		if Popup and Popup.Active == Dropdown then
+			Popup:DisconnectOpenSignals()
+			Popup.Active = nil
+			Popup.HolderFrame.Size = UDim2.fromScale(1, 0.6)
+			Popup.Canvas.Visible = false
+		end
 	end
 
 	function Dropdown:Display()
 		local Values = Dropdown.Values
 		local Str = ""
 
-		if Config.Multi then
+		if Dropdown.Multi then
 			local Parts = {}
 			for _, Value in next, Values do
 				if Dropdown.Value[Value] then
@@ -273,13 +604,11 @@ function Element:New(Idx, Config)
 	end
 
 	function Dropdown:GetActiveValues()
-		if Config.Multi then
+		if Dropdown.Multi then
 			local T = {}
-
 			for Value in next, Dropdown.Value do
 				table.insert(T, Value)
 			end
-
 			return T
 		else
 			return Dropdown.Value and 1 or 0
@@ -287,212 +616,19 @@ function Element:New(Idx, Config)
 	end
 
 	function Dropdown:BuildDropdownList()
-		local Values = Dropdown.Values
-		ClearBuiltChildren()
-
-		local MaxWidth = 0
-
-		for _, Value in next, Values do
-			local Table = {}
-
-			local Selected
-			if Config.Multi then
-				Selected = Dropdown.Value[Value] == true
-			else
-				Selected = Dropdown.Value == Value
-			end
-
-			local ButtonSelector = New("Frame", {
-				Size = UDim2.fromOffset(4, Selected and 14 or 6),
-				BackgroundColor3 = Color3.fromRGB(76, 194, 255),
-				BackgroundTransparency = Selected and 0 or 1,
-				Position = UDim2.fromOffset(-1, 16),
-				AnchorPoint = Vector2.new(0, 0.5),
-				ThemeTag = {
-					BackgroundColor3 = "Accent",
-				},
-			}, {
-				New("UICorner", {
-					CornerRadius = UDim.new(0, 2),
-				}),
-			})
-
-			local ButtonLabel = New("TextLabel", {
-				FontFace = Creator.Fonts.Regular,
-				Text = Value,
-				TextColor3 = Color3.fromRGB(200, 200, 200),
-				TextSize = 13,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-				AutomaticSize = Enum.AutomaticSize.Y,
-				BackgroundTransparency = 1,
-				Size = UDim2.fromScale(1, 1),
-				Position = UDim2.fromOffset(10, 0),
-				Name = "ButtonLabel",
-				ThemeTag = {
-					TextColor3 = "Text",
-				},
-			})
-
-			local Button = New("TextButton", {
-				Size = UDim2.new(1, -5, 0, 32),
-				BackgroundTransparency = Selected and 0.89 or 1,
-				ZIndex = 23,
-				Text = "",
-				Parent = DropdownScrollFrame,
-				ThemeTag = {
-					BackgroundColor3 = "DropdownOption",
-				},
-			}, {
-				ButtonSelector,
-				ButtonLabel,
-				New("UICorner", {
-					CornerRadius = UDim.new(0, 6),
-				}),
-			})
-
-			-- Lazy-initialized SpringMotors: 0 Flipper motors allocated until hovered/toggled
-			local SetBackTransparency, SetSelTransparency, SelectorSizeMotor
-
-			local function EnsureBackMotor()
-				if not SetBackTransparency then
-					local _, setter = Creator.SpringMotor(Button.BackgroundTransparency, Button, "BackgroundTransparency")
-					SetBackTransparency = setter
-				end
-				return SetBackTransparency
-			end
-
-			local function EnsureSelMotors()
-				if not SetSelTransparency then
-					local _, setter = Creator.SpringMotor(
-						ButtonSelector.BackgroundTransparency,
-						ButtonSelector,
-						"BackgroundTransparency"
-					)
-					SetSelTransparency = setter
-				end
-				if not SelectorSizeMotor then
-					SelectorSizeMotor = Flipper.SingleMotor.new(ButtonSelector.Size.Y.Offset)
-					SelectorSizeMotor:onStep(function(value)
-						ButtonSelector.Size = UDim2.new(0, 4, 0, value)
-					end)
-					Creator.RegisterMotor(ButtonSelector, SelectorSizeMotor, false)
-				end
-			end
-
-			Creator.AddSignal(Button.MouseEnter, function()
-				EnsureBackMotor()(Selected and 0.85 or 0.89)
-			end)
-			Creator.AddSignal(Button.MouseLeave, function()
-				EnsureBackMotor()(Selected and 0.89 or 1)
-			end)
-			Creator.AddSignal(Button.MouseButton1Down, function()
-				EnsureBackMotor()(0.92)
-			end)
-			Creator.AddSignal(Button.MouseButton1Up, function()
-				EnsureBackMotor()(Selected and 0.85 or 0.89)
-			end)
-
-			function Table:UpdateButton(Animate)
-				local WasSelected = Selected
-				if Config.Multi then
-					Selected = Dropdown.Value[Value] == true
-				else
-					Selected = Dropdown.Value == Value
-				end
-
-				if Animate then
-					EnsureBackMotor()(Selected and 0.89 or 1)
-					if WasSelected ~= Selected or SetSelTransparency then
-						EnsureSelMotors()
-						SelectorSizeMotor:setGoal(Flipper.Spring.new(Selected and 14 or 6, { frequency = 6 }))
-						SetSelTransparency(Selected and 0 or 1)
-					end
-				else
-					if SetBackTransparency then
-						SetBackTransparency(Selected and 0.89 or 1)
-					else
-						Button.BackgroundTransparency = Selected and 0.89 or 1
-					end
-					if SetSelTransparency then
-						SelectorSizeMotor:setGoal(Flipper.Spring.new(Selected and 14 or 6, { frequency = 6 }))
-						SetSelTransparency(Selected and 0 or 1)
-					else
-						ButtonSelector.Size = UDim2.fromOffset(4, Selected and 14 or 6)
-						ButtonSelector.BackgroundTransparency = Selected and 0 or 1
-					end
-				end
-			end
-
-			Creator.AddSignal(ButtonLabel.InputBegan, function(Input)
-				if
-					Input.UserInputType == Enum.UserInputType.MouseButton1
-					or Input.UserInputType == Enum.UserInputType.Touch
-				then
-					local Try = not Selected
-
-					if Dropdown:GetActiveValues() == 1 and not Try and not Config.AllowNull then
-					else
-						if Config.Multi then
-							Selected = Try
-							Dropdown.Value[Value] = Selected and true or nil
-						else
-							Selected = Try
-							Dropdown.Value = Selected and Value or nil
-
-							for _, OtherButton in next, BuiltButtons do
-								OtherButton:UpdateButton(true)
-							end
-						end
-
-						Table:UpdateButton(true)
-						Dropdown:Display()
-
-						Library:SafeCallback(Dropdown.Callback, Dropdown.Value)
-						Library:SafeCallback(Dropdown.Changed, Dropdown.Value)
-					end
-				end
-			end)
-
-			BuiltButtons[Button] = Table
-			Dropdown.Buttons[Button] = Table
-
-			local BoundsX = ButtonLabel.TextBounds.X
-			if BoundsX <= 0 then
-				BoundsX = TextService:GetTextSize(
-					tostring(Value),
-					13,
-					Enum.Font.Gotham,
-					Vector2.new(math.huge, 32)
-				).X
-			end
-			if BoundsX > MaxWidth then
-				MaxWidth = BoundsX
-			end
+		local Popup = SharedPopup
+		if Dropdown.Opened and Popup and Popup.Active == Dropdown then
+			Popup:Render(Dropdown, Dropdown.Searchable and Popup.SearchBox.Input.Text or "")
+			Popup:RecalculatePosition()
 		end
-
-		ListSizeX = math.max(170, MaxWidth + 30)
-		ListDirty = false
-
 		Dropdown:Display()
-		RecalculateCanvasSize()
-		RecalculateListSize()
 	end
 
 	function Dropdown:SetValues(NewValues)
 		if NewValues then
 			Dropdown.Values = NewValues
 		end
-
-		if Dropdown.Opened then
-			Dropdown:BuildDropdownList()
-		else
-			if not ListDirty then
-				ClearBuiltChildren()
-			end
-			ListDirty = true
-			Dropdown:Display()
-		end
+		Dropdown:BuildDropdownList()
 	end
 
 	function Dropdown:OnChanged(Func)
@@ -503,7 +639,6 @@ function Element:New(Idx, Config)
 	function Dropdown:SetValue(Val)
 		if Dropdown.Multi then
 			local nTable = {}
-
 			if type(Val) == "table" then
 				for Value, Bool in next, Val do
 					if Bool and table.find(Dropdown.Values, Value) then
@@ -511,7 +646,6 @@ function Element:New(Idx, Config)
 					end
 				end
 			end
-
 			Dropdown.Value = nTable
 		else
 			if not Val then
@@ -521,10 +655,9 @@ function Element:New(Idx, Config)
 			end
 		end
 
-		if not ListDirty then
-			for _, Table in next, BuiltButtons do
-				Table:UpdateButton(false)
-			end
+		local Popup = SharedPopup
+		if Dropdown.Opened and Popup and Popup.Active == Dropdown then
+			Popup:RefreshStates(false)
 		end
 
 		Dropdown:Display()
@@ -535,18 +668,12 @@ function Element:New(Idx, Config)
 
 	function Dropdown:Destroy()
 		Dropdown:Close()
-		ClearBuiltChildren()
-		local OpenIdx = table.find(Library.OpenFrames, DropdownHolderCanvas)
-		if OpenIdx then
-			table.remove(Library.OpenFrames, OpenIdx)
-		end
-		Creator.CleanUp(DropdownHolderCanvas)
-		DropdownHolderCanvas:Destroy()
+		table.clear(Dropdown.Buttons)
 		DropdownFrame:Destroy()
 		Library.Options[Idx] = nil
 	end
 
-	-- Resolve Config.Default once before displaying (zero redundant BuildDropdownList!)
+	-- Resolve Config.Default once before displaying
 	local Defaults = {}
 	if type(Config.Default) == "string" then
 		local FoundIdx = table.find(Dropdown.Values, Config.Default)
@@ -574,7 +701,7 @@ function Element:New(Idx, Config)
 	if next(Defaults) then
 		for i = 1, #Defaults do
 			local Index = Defaults[i]
-			if Config.Multi then
+			if Dropdown.Multi then
 				Dropdown.Value[Dropdown.Values[Index]] = true
 			else
 				Dropdown.Value = Dropdown.Values[Index]

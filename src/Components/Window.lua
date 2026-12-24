@@ -368,15 +368,23 @@ return function(Config)
 
 	function Window:Minimize()
 		Window.Minimized = not Window.Minimized
-		Window.Root.Visible = not Window.Minimized
+		if Window.Minimized and Library.CloseDropdowns then
+			Library.CloseDropdowns()
+		end
+		Library.GUI.Enabled = not Window.Minimized
+		if Library.UseAcrylic and Window.AcrylicPaint and Window.AcrylicPaint.SetVisibility then
+			Window.AcrylicPaint.SetVisibility(not Window.Minimized and Library.Acrylic)
+		end
 		if not MinimizeNotif then
 			MinimizeNotif = true
-			local Key = Library.MinimizeKeybind and Library.MinimizeKeybind.Value or Library.MinimizeKey.Name
-			Library:Notify({
-				Title = "Interface",
-				Content = "Press " .. Key .. " to toggle the interface.",
-				Duration = 6,
-			})
+			if Library.MinimizeNotif ~= false then
+				local Key = Library.MinimizeKeybind and Library.MinimizeKeybind.Value or Library.MinimizeKey.Name
+				Library:Notify({
+					Title = "Interface",
+					Content = "Press " .. Key .. " to toggle the interface.",
+					Duration = 6,
+				})
+			end
 		end
 	end
 

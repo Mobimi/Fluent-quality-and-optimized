@@ -186,6 +186,17 @@ function TabModule:SelectTab(Tab)
 
 	SwitchGeneration = SwitchGeneration + 1
 	local MyGen = SwitchGeneration
+	local Library = require(Root)
+
+	if not Library.TabAnimation then
+		Window.ContainerHolder.Parent = Window.ContainerCanvas
+		Window.ContainerAnim.Visible = false
+		for _, Container in next, TabModule.Containers do
+			Container.Visible = false
+		end
+		TabModule.Containers[Tab].Visible = true
+		return
+	end
 
 	task.spawn(function()
 		Window.ContainerAnim.Visible = true

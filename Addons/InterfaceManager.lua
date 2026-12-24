@@ -6,6 +6,7 @@ local InterfaceManager = {} do
         Theme = "Dark",
         Acrylic = true,
         Transparency = true,
+        TabAnimation = true,
         MenuKeybind = "LeftControl"
     }
 
@@ -101,6 +102,19 @@ local InterfaceManager = {} do
                 InterfaceManager:SaveSettings()
 			end
 		})
+
+		if Library.ToggleTabAnimation then
+			section:AddToggle("TabAnimToggle", {
+				Title = "Tab Animation",
+				Description = "Smooth fade animation when switching tabs (disable for 0ms instant switch).",
+				Default = Settings.TabAnimation ~= false,
+				Callback = function(Value)
+					Library:ToggleTabAnimation(Value)
+					Settings.TabAnimation = Value
+					InterfaceManager:SaveSettings()
+				end
+			})
+		end
 	
 		local MenuKeybind = section:AddKeybind("MenuKeybind", { Title = "Minimize Bind", Default = Settings.MenuKeybind })
 		MenuKeybind:OnChanged(function()

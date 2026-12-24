@@ -2,44 +2,49 @@ name: Release
 
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - "v*"
   release:
     types: [ published, prereleased ]
-    
+
 permissions:
   contents: write
-  packages: write
 
 jobs:
   publish-release:
     runs-on: ubuntu-latest
 
     steps:
-    - name: GitHub Checkout
-      uses: actions/checkout@v3
+      - name: GitHub Checkout
+        uses: actions/checkout@v4
 
-    - name: Setup PNPM
-      uses: pnpm/action-setup@v2.2.4
-      with:
-        version: 7.25.1
-        run_install: true
-    
-    - name: Setup Aftman
-      uses: ok-nick/setup-aftman@v0.3.0
-    
-    - name: Install Rojo, Lune and DarkLua
-      run: aftman install
-        
-    - name: Build and Compile
-      run: |
-        pnpm run rojo --verbose
-      
-    - name: Bundle Luau
-      run: pnpm run bundle
-      
-    - name: Upload Release Assets
-      uses: alexellis/upload-assets@0.4.0
-      env:
-        ACTIONS_STEP_DEBUG: true
-        GITHUB_TOKEN: ${{ github.token }}
-      with:
-        asset_paths: '["dist/main.rbxm", "dist/main.lua"]'
+      - name: Install Rojo, Lune, and DarkLua
+        run: |
+          mkdir -p "$HOME/.local/bin" /tmp/tools
+          curl -fsSL "https://github.com/rojo-rbx/rojo/releases/download/v7.3.0/rojo-7.3.0-linux-x86_64.zip" -o /tmp/tools/rojo.zip
+          curl -fsSL "https://github.com/seaofvoices/darklua/releases/download/v0.9.0/darklua-linux-x86_64.zip" -o /tmp/tools/darklua.zip
+          curl -fsSL "https://github.com/filiptibell/lune/releases/download/v0.7.6/lune-0.7.6-linux-x86_64.zip" -o /tmp/tools/lune.zip
+          unzip -oq /tmp/tools/rojo.zip -d /tmp/tools/rojo
+          unzip -oq /tmp/tools/darklua.zip -d /tmp/tools/darklua
+          unzip -oq /tmp/tools/lune.zip -d /tmp/tools/lune
+          install -m 755 "$(find /tmp/tools/rojo -name rojo -type f | head -n 1)" "$HOME/.local/bin/rojo"
+          install -m 755 "$(find /tmp/tools/darklua -name darklua -type f | head -n 1)" "$HOME/.local/bin/darklua"
+          install -m 755 "$(find /tmp/tools/lune -name lune -type f | head -n 1)" "$HOME/.local/bin/lune"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build and Bundle Luau
+        run: |
+          mkdir -p dist
+          rojo build -o dist/main.rbxm
+          lune build
+          ls -lh dist/main.rbxm dist/main.lua
+
+      - name: Publish Release Assets
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/main.rbxm
+            dist/main.lua

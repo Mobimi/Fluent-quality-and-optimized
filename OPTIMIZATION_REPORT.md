@@ -10,25 +10,26 @@ Bản tối ưu này giữ nguyên **100% Public API của Fluent 1.1.0** (tươ
 - 1 Window (`Acrylic = true`), 5 Tabs, 1 Section, 1 Paragraph, 15 Buttons, 25 Toggles, 20 Sliders, 15 Dropdowns (mỗi Dropdown 30 options, gồm cả Single & Multi), 10 Colorpickers, 10 Keybinds, 5 Inputs, `SaveManager`, `InterfaceManager`.
 - Cộng thêm: chuyển tab liên tục, bật/tắt Toggle, mở/đóng Dropdown, đổi 6 Theme, bật/tắt 20 Notifications, 5 Dialogs, 100 di chuột + 50 click lúc idle, Minimize + xoay Camera 60 frames, xóa 5 Dropdown/Slider/Toggle, và `Fluent:Destroy()`.
 
-| Chỉ số đo | Trước khi fix (Gốc 1.1.0) | Sau khi fix (Optimized) | Thay đổi |
-| --- | ---: | ---: | ---: |
-| Dung lượng bundle (`dist/main.lua`) | 130,717 bytes | **108,610 bytes** | **-16.9% (-22.1 KB)** |
-| `getfenv` / `setfenv` / `newproxy` trong bundle | 2 / 2 / 1 (`safeenv=false`) | **0 / 0 / 0 (`safeenv=true`)** | Bật lại 100% Luau Fastcalls |
-| Module test `.spec.lua` bị đóng gói nhầm | 8 | **0** | **-100%** |
-| Instance trong `CurrentCamera` lúc vừa `require()` | 1 (`BlurFolder` bị tạo sẵn) | **0** | Hết lộ `Folder` khi `Acrylic = false` |
-| Thời gian khởi tạo Hub (mock Luau) | **77,365.81 ms** | **121.40 ms** | **Nhanh hơn ~637x** |
-| Số lần gọi `Instance.new` lúc khởi tạo | 6,222 | **1,632** | **-73.8%** |
-| Số lần ghi property lúc khởi tạo | **6,713,999** | **15,310** | **-99.77% (giảm 438x)** |
-| Số lần cấp phát `Font.new` | 1,776 | **4** | **-99.77%** |
-| Số lần ghi property cho **1 lần gạt Toggle** | **7,389** | **5** | **-99.93% (giảm 1,477x)** |
-| Số lần ghi property khi di chuột / click lúc idle | **2,550** | **0** | **-100%** |
-| Số kết nối `RenderStepped` đồng thời (Peak / Idle) | **2,540 / 0** | **1 / 0** | **-99.96%** |
-| Kết nối `UserInputService` toàn cục lúc idle | **51** (29 Began / 21 Changed / 1 Ended) | **2** (2 Began / 0 Changed / 0 Ended) | **-96.1%** |
-| Kết nối `Camera.CFrame` khi Minimize ẩn UI | 1 | **0** | **-100%** |
-| Số lần raycast 3D (60 frames khi Minimize) | 180 | **0** | **-100%** |
-| `Library.OpenFrames` trước → sau khi xóa 5 Dropdown | 17 → 17 (leak 5) | **17 → 12** | **0 leak** |
-| Tổng GUI descendants trước khi unload | 3,692 | **1,507** | **-59.2%** |
-| Instance còn sót trong `CurrentCamera` sau `Destroy()` | 1 (leak) | **0** | **0 leak** |
+| Chỉ số đo | Trước khi fix (Gốc 1.1.0) | Sau Phase 1 | Sau Phase 2 (`v1.1.0-opt`) | Thay đổi tổng |
+| --- | ---: | ---: | ---: | ---: |
+| Dung lượng bundle (`dist/main.lua`) | 130,717 bytes | 108,610 bytes | **112,561 bytes** | **-13.9% (-18.2 KB)** |
+| `getfenv` / `setfenv` / `newproxy` | 2 / 2 / 1 (`safeenv=false`) | 0 / 0 / 0 | **0 / 0 / 0 (`safeenv=true`)** | Bật lại 100% Luau Fastcalls |
+| Module test `.spec.lua` trong bundle | 8 | 0 | **0** | **-100%** |
+| Parent `ScreenGui` ưu tiên `gethui()` | Không (`CoreGui`) | Không (`CoreGui`) | **Có (`gethui()` → `CoreGui`)** | Ẩn tốt hơn trên executor |
+| `NotificationGUI` tách riêng | Không (chung `GUI`) | Không (chung `GUI`) | **Có (Minimize bằng `GUI.Enabled`)** | Đóng/mở ~0.01ms, Notify vẫn hiện |
+| Instance trong `CurrentCamera` lúc mới `require()` | 1 (`BlurFolder` lòi sẵn) | 0 | **0** | Hết lộ `Folder` khi `Acrylic = false` |
+| Thời gian khởi tạo Hub (mock Luau) | **77,365.81 ms** | 121.40 ms | **130.24 ms** | **Nhanh hơn ~594x** |
+| Số lần gọi `Instance.new` lúc khởi tạo | 6,222 | 1,632 | **1,523** | **-75.5%** |
+| Số lần ghi property lúc khởi tạo | **6,713,999** | 15,310 | **14,675** | **-99.78% (giảm 457x)** |
+| Số lần cấp phát `Font.new` | 1,776 | 4 | **4** | **-99.77%** |
+| Số lần ghi property cho **1 lần gạt Toggle** | **7,389** | 5 | **5** | **-99.93% (giảm 1,477x)** |
+| Số lần ghi property khi di chuột / click lúc idle | **2,550** | 0 | **0** | **-100%** |
+| Số kết nối `RenderStepped` đồng thời (Peak / Idle) | **2,540 / 0** | 1 / 0 | **1 / 0** | **-99.96%** |
+| Kết nối `UserInputService` toàn cục lúc idle | **51** (29/21/1) | 2 (2/0/0) | **2 (2/0/0)** | **-96.1%** |
+| Kết nối `Camera.CFrame` / raycasts (60f khi Minimize) | 1 / 180 | 0 / 0 | **0 / 0** | **-100%** |
+| Số Popup Dropdown (`OpenFrames`) cho 17 Dropdowns | 17 (leak khi xóa) | 17 → 12 | **1 dùng chung (Row Pool)** | **-94.1% popup container** |
+| `Instance.new` khi mở lại các Dropdown khác nhau | ~150 mỗi Dropdown | ~150 mỗi Dropdown | **0 (tái sử dụng Row Pool)** | Khóa trần RAM Dropdown |
+| Instance còn sót trong `CurrentCamera` / `gethui()` sau `Destroy()` | 1 / — | 0 / — | **0 / 0** | **0 leak** |
 
 ---
 
@@ -65,6 +66,14 @@ Bản tối ưu này giữ nguyên **100% Public API của Fluent 1.1.0** (tươ
    - `Icons.lua`: Nén 818 icon sang bảng ID số bỏ tiền tố `"lucide-"` (`44,012 → 24,243 bytes`), bọc metatable `__index` + cache `rawset` tương thích ngược cả `GetIcon("settings")`, `Icons.assets["settings"]` và `Icons.assets["lucide-settings"]`.
    - `BuildCodegen.luau`: Xóa hoàn toàn `getfenv`, `setfenv`, `newproxy`, `maui` khỏi template sinh bundle → Luau VM giữ `safeenv = true` toàn cục, đồng thời tra module con bằng hash $O(1)$.
    - `build/init.luau`: Kiểm tra `result.ok` khi chạy `darklua` để báo lỗi rõ ràng thay vì im lặng xuất file hỏng.
+
+7. **Nâng cấp Phase 2 (`v1.1.0-opt`):**
+   - **Tách `NotificationGUI` riêng + Minimize bằng `GUI.Enabled` (`src/init.lua`, `src/Components/Window.lua`):** Đóng/mở menu xuống ~0.01ms không re-layout cây con, tự đóng Dropdown đang mở và ngắt raycast `AcrylicBlur`, trong khi `Fluent:Notify` vẫn hiển thị bình thường.
+   - **Option `TabAnimation = false` (`src/init.lua`, `src/Components/Tab.lua`, `Addons/InterfaceManager.lua`):** Bật/tắt `Container.Visible` trực tiếp trong 0ms, không reparent vào `CanvasGroup` cho máy yếu/Mobile.
+   - **Ưu tiên `gethui()` (`src/init.lua`):** Tự động gắn cả `GUI` và `NotificationGUI` vào `gethui()` nếu executor hỗ trợ, fallback về `CoreGui` → `PlayerGui`.
+   - **Shared Pooled Dropdown Popup + Search bar tùy chọn (`src/Elements/Dropdown.lua`):** Toàn bộ UI dùng chung 1 Popup + Row Pool tái sử dụng (giới hạn trần 150 row, mở Dropdown khác nhau tốn **0 `Instance.new`**), thêm `Searchable = true` + `SearchPlaceholder` lọc nhanh real-time.
+   - **Option `MinimizeNotif = false` (`src/init.lua`, `src/Components/Window.lua`):** Tắt thông báo `"Press ... to toggle"` lần đầu ẩn menu.
+   - **CI Release hiện đại (`.github/workflows/release.yml`, `README.md`, `Example.lua`):** Trigger tự động khi push tag `v*` (không còn lệ thuộc action Node 12/16 cũ), tự động build và phát hành `dist/main.lua` + `dist/main.rbxm`.
 
 ---
 

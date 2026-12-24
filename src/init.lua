@@ -11,11 +11,40 @@ local NotificationModule = require(Components.Notification)
 local New = Creator.New
 
 local ProtectGui = protectgui or (syn and syn.protect_gui) or function() end
+
+local function GetGuiParent()
+	if RunService:IsStudio() then
+		return LocalPlayer.PlayerGui
+	end
+	if type(gethui) == "function" then
+		local Ok, Hui = pcall(gethui)
+		if Ok and Hui then
+			return Hui
+		end
+	end
+	local Ok, CoreGui = pcall(game.GetService, game, "CoreGui")
+	if Ok and CoreGui then
+		return CoreGui
+	end
+	return LocalPlayer and LocalPlayer.PlayerGui or nil
+end
+
+local GuiParent = GetGuiParent()
+
 local GUI = New("ScreenGui", {
-	Parent = RunService:IsStudio() and LocalPlayer.PlayerGui or game:GetService("CoreGui"),
+	Name = "Fluent",
+	DisplayOrder = 100,
+	Parent = GuiParent,
 })
 ProtectGui(GUI)
-NotificationModule:Init(GUI)
+
+local NotificationGUI = New("ScreenGui", {
+	Name = "FluentNotifications",
+	DisplayOrder = 110,
+	Parent = GuiParent,
+})
+ProtectGui(NotificationGUI)
+NotificationModule:Init(NotificationGUI)
 
 local Library = {
 	Version = "1.1.0",
@@ -33,10 +62,14 @@ local Library = {
 	UseAcrylic = false,
 	Acrylic = false,
 	Transparency = true,
+	TabAnimation = true,
+	MinimizeNotif = true,
 	MinimizeKeybind = nil,
 	MinimizeKey = Enum.KeyCode.LeftControl,
+	CloseDropdowns = nil,
 
 	GUI = GUI,
+	NotificationGUI = NotificationGUI,
 }
 
 function Library:SafeCallback(Function, ...)
@@ -114,6 +147,18 @@ function Library:CreateWindow(Config)
 	Library.UseAcrylic = Config.Acrylic or false
 	Library.Acrylic = Config.Acrylic or false
 	Library.Theme = Config.Theme or "Dark"
+	if Config.TabAnimation ~= nil then
+		Library.TabAnimation = not not Config.TabAnimation
+	else
+		Library.TabAnimation = true
+	end
+	if Config.MinimizeNotif ~= nil then
+		Library.MinimizeNotif = not not Config.MinimizeNotif
+	elseif Config.MinimizeNotification ~= nil then
+		Library.MinimizeNotif = not not Config.MinimizeNotification
+	else
+		Library.MinimizeNotif = true
+	end
 	if Config.Acrylic then
 		Acrylic.init()
 	end
@@ -142,6 +187,9 @@ end
 function Library:Destroy()
 	if Library.Window then
 		Library.Unloaded = true
+		if Library.CloseDropdowns then
+			Library.CloseDropdowns()
+		end
 		if Library.UseAcrylic then
 			if Library.Window.AcrylicPaint and Library.Window.AcrylicPaint.Model then
 				Library.Window.AcrylicPaint.Model:Destroy()
@@ -155,6 +203,7 @@ function Library:Destroy()
 		table.clear(Library.OpenFrames)
 		table.clear(Library.Options)
 		Library.GUI:Destroy()
+		Library.NotificationGUI:Destroy()
 	end
 end
 
@@ -180,6 +229,10 @@ function Library:ToggleTransparency(Value)
 	if Library.Window then
 		Library.Window.AcrylicPaint.Frame.Background.BackgroundTransparency = Value and 0.35 or 0
 	end
+end
+
+function Library:ToggleTabAnimation(Value)
+	Library.TabAnimation = not not Value
 end
 
 function Library:Notify(Config)
